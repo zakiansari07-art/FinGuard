@@ -24,12 +24,30 @@ class Settings(BaseModel):
     mock_textract_fixture: str = "invoice"
     textract_poll_interval_seconds: float = 2.0
     textract_timeout_seconds: float = 180.0
+    embedding_provider: str = "mock"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = 1536
+    openai_api_key: str | None = None
 
     @field_validator("ocr_provider")
     @classmethod
     def validate_ocr_provider(cls, value: str) -> str:
         if value not in {"mock", "textract"}:
             raise ValueError("OCR_PROVIDER must be 'mock' or 'textract'")
+        return value
+
+    @field_validator("embedding_provider")
+    @classmethod
+    def validate_embedding_provider(cls, value: str) -> str:
+        if value not in {"mock", "openai"}:
+            raise ValueError("EMBEDDING_PROVIDER must be mock or openai")
+        return value
+
+    @field_validator("embedding_dimensions")
+    @classmethod
+    def validate_embedding_dimensions(cls, value: int) -> int:
+        if value != 1536:
+            raise ValueError("This migration currently supports 1536-dimensional embeddings")
         return value
 
     @field_validator("textract_poll_interval_seconds", "textract_timeout_seconds")
@@ -65,6 +83,10 @@ class Settings(BaseModel):
             mock_textract_fixture=os.getenv("MOCK_TEXTRACT_FIXTURE", "invoice"),
             textract_poll_interval_seconds=float(os.getenv("TEXTRACT_POLL_INTERVAL_SECONDS", "2")),
             textract_timeout_seconds=float(os.getenv("TEXTRACT_TIMEOUT_SECONDS", "180")),
+            embedding_provider=os.getenv("EMBEDDING_PROVIDER", "mock").lower(),
+            embedding_model=os.getenv("EMBEDDING_MODEL", "text-embedding-3-small"),
+            embedding_dimensions=int(os.getenv("EMBEDDING_DIMENSIONS", "1536")),
+            openai_api_key=os.getenv("OPENAI_API_KEY") or None,
         )
 
 

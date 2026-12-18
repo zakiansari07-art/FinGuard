@@ -2,6 +2,11 @@ from finguard.models.base import Base
 from finguard.models.case_management import Document, InvoiceCase
 from finguard.models.extraction import ExtractionCorrection, ExtractionRun
 from finguard.models.identity import Membership, Tenant, User
+from finguard.models.privacy_policy import (
+    AnonymizedDocumentContent,
+    PolicyChunk,
+    PolicyDocument,
+)
 from finguard.models.procurement import (
     GoodsReceipt,
     GoodsReceiptLine,
@@ -14,6 +19,7 @@ from finguard.models.vendor import Vendor
 
 __all__ = [
     "Base",
+    "AnonymizedDocumentContent",
     "Document",
     "ExtractionCorrection",
     "ExtractionRun",
@@ -23,6 +29,8 @@ __all__ = [
     "Membership",
     "PurchaseOrder",
     "PurchaseOrderLine",
+    "PolicyChunk",
+    "PolicyDocument",
     "ReconciliationRun",
     "Tenant",
     "User",

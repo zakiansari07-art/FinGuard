@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 8 — PO and GRN reconciliation (complete)
+**Current milestone:** 9 — PII protection and policy RAG (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -20,7 +20,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 6 | OCR and information extraction | Complete |
 | 7 | Deterministic validation | Complete |
 | 8 | PO and GRN reconciliation | Complete |
-| 9 | PII protection and policy RAG | Not started |
+| 9 | PII protection and policy RAG | Complete |
 | 10 | LangGraph workflow and report generation | Not started |
 | 11 | Human approval and audit | Not started |
 | 12 | Frontend integration | Not started |
@@ -218,7 +218,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 8 — PO and GRN reconciliation
 
-**Status:** Complete; awaiting approval to begin Milestone 9.
+**Status:** Complete; user approved Milestone 9 on 2026-12-18.
 
 ### Deliverables
 
@@ -246,7 +246,40 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** OCR does not extract invoice item tables yet; no automatic mapping from source PO/GRN document OCR into these records exists. The initial model allows one linked PO per invoice; multi-PO matching is future scope. No ERP integrations are included.
 
-**Next action:** User reviews Milestone 8 and approves or requests changes before Milestone 9.
+**Next action:** Milestone 8 approved; Milestone 9 in progress.
+
+## Completed milestone: 9 — PII protection and policy RAG
+
+**Status:** Complete; awaiting approval to begin Milestone 10.
+
+### Deliverables
+
+- [x] Microsoft Presidio Analyzer and Anonymizer with configurable Indian PAN, Aadhaar, bank account, phone, email and address recognition
+- [x] Separate redacted OCR content persisted without mutating original extraction OCR; fail closed if redaction cannot run
+- [x] Explicit preservation of GSTIN, invoice/PO identifiers and financial values where supplied as structured fields
+- [x] Tenant-scoped, immutable policy versions with draft/admin-approval lifecycle, effective dates, source metadata, chunking and embeddings
+- [x] Configurable local mock/OpenAI embedding provider and pgvector similarity retrieval filtered to approved, currently effective tenant policies
+- [x] Detection, false-positive, preservation, retrieval, approval and tenant-isolation tests
+
+### Acceptance criteria
+
+- [x] Original object storage and raw extraction payload remain unchanged; redacted OCR content is stored separately
+- [x] Presidio detection/anonymization runs in the document worker before a redacted text artifact is available to later LLM work; failures fail the extraction closed
+- [x] Configurable recognition and tests cover PAN, Aadhaar, bank accounts, phone, email and addresses
+- [x] GSTIN, invoice/PO identifiers and amounts are preserved when passed as structured business fields; false-positive cases are tested
+- [x] Policy content is chunked, versioned, tenant-scoped and embedded into pgvector
+- [x] Retrieval filters by tenant, approved status and effective date and returns traceable policy key/version/source
+- [x] RAG returns evidence only; it does not change deterministic validation or reconciliation outcomes
+
+**Files/components changed:** `.env.example`, `README.md`, `docker-compose.yml`, `docs/PROJECT_STATUS.md`, `pyproject.toml`, migration `packages/backend/migrations/versions/0008_pii_policy_rag.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/api/privacy.py`, `packages/backend/src/finguard/config.py`, `packages/backend/src/finguard/models/__init__.py`, `packages/backend/src/finguard/models/privacy_policy.py`, `packages/backend/src/finguard/pii/redaction.py`, `packages/backend/src/finguard/policies/chunking.py`, `packages/backend/src/finguard/policies/embeddings.py`, `packages/backend/src/finguard/schemas/privacy.py`, `packages/backend/src/finguard/worker/main.py`, `tests/test_pii.py`, `tests/test_policies_api.py`, and `tests/test_worker.py`.
+
+**Checks run:** Full backend suite in the local API container — `57 passed, 1 skipped`; Ruff format and lint — passed; mypy — no issues in 43 source files; full Alembic migration chain from an empty temporary PostgreSQL database — passed; `alembic check` on the fresh and local databases — no model/migration differences. The temporary verification database was dropped after the check. The skip is the existing optional LocalStack integration test in this invocation.
+
+**Decisions:** Presidio is configured with regex recognizers and a no-op NLP engine to keep local setup small. Embeddings default to a deterministic local mock; OpenAI is an optional provider selected through settings and was not live-tested. Vector dimensions are fixed at 1536 for this schema. Policy versions are draft until an admin approves them; approved policy content is not editable through these APIs. The local policy search and redaction APIs provide downstream evidence/data for later milestones; no LangGraph or LLM generation was added.
+
+**Known limitations:** Regex-only recognizers do not provide general NER for arbitrary personal names or location/address prose, and Presidio cannot guarantee complete PII removal. Invoice/PO identifiers and financial values are preserved when the worker extracts them; extraction gaps may limit preservation. OpenAI embedding calls were not tested because no key was configured. The LLM workflow does not consume these artifacts until Milestone 10.
+
+**Next action:** User reviews Milestone 9 and approves or requests changes before Milestone 10.
 
 ## Decisions and constraints
 
@@ -317,3 +350,10 @@ After each milestone, record its status/date, completed deliverables, changed fi
 - Implemented deterministic matching and structured discrepancy/incomplete-evidence findings.
 - Verified targeted reconciliation tests, Ruff, mypy and Alembic migration parity.
 - Milestone 8 complete; waiting for explicit approval before Milestone 9.
+
+### Milestone 9 PII protection and policy RAG — 2026-12-18
+
+- Added Presidio redaction in worker processing and separately persisted anonymized OCR text, preserving raw extraction output.
+- Added configurable policy embeddings, versioned approval-gated policy ingestion and tenant/effective-date-filtered pgvector retrieval.
+- Verified redaction/preservation, RAG authorization/effective filtering, worker integration, all backend tests, static checks and fresh migration chain.
+- Milestone 9 complete; waiting for explicit approval before Milestone 10.
