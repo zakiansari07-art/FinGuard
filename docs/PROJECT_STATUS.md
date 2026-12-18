@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 6 — OCR and information extraction (complete)
+**Current milestone:** 7 — Deterministic validation (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -18,7 +18,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 4 | Authentication and authorization | Complete |
 | 5 | Document management and background jobs | Complete |
 | 6 | OCR and information extraction | Complete |
-| 7 | Deterministic validation | Not started |
+| 7 | Deterministic validation | Complete |
 | 8 | PO and GRN reconciliation | Not started |
 | 9 | PII protection and policy RAG | Not started |
 | 10 | LangGraph workflow and report generation | Not started |
@@ -152,7 +152,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 6 — OCR and information extraction
 
-**Status:** Complete; awaiting approval to begin Milestone 7.
+**Status:** Complete; user approved Milestone 7 on 2026-12-18.
 
 ### Deliverables
 
@@ -181,7 +181,40 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** Real AWS Textract permissions and document processing were not exercised. The mock provider does not analyze the uploaded file contents. OCR output is not sent to an LLM in this milestone; PII redaction remains in Milestone 9. The analyst correction interface is API-only; frontend review is Milestone 12.
 
-**Next action:** User reviews Milestone 6 and approves or requests changes. Do not begin Milestone 7 before approval.
+**Next action:** Milestone 6 approved; Milestone 7 completed.
+
+## Completed milestone: 7 — Deterministic validation
+
+**Status:** Complete; awaiting approval to begin Milestone 8.
+
+### Deliverables
+
+- [x] Pure Decimal-based deterministic invoice rule engine with required-field, INR, structural GSTIN, vendor master, duplicate, arithmetic and tax checks
+- [x] Separate normalized CGST, SGST, IGST and cess fields and confidence values, while retaining aggregate tax
+- [x] GST split compatibility and tax-component reconciliation; explainable findings with evidence, severity and status
+- [x] Immutable tenant-scoped tolerance policies with increasing versions and admin-only creation; built-in default tolerance of INR 0.01 and 0 percent
+- [x] Saved tenant-scoped validation runs with extraction and policy snapshots; validation uses latest analyst corrections
+- [x] Tenant-protected APIs to create/list policies, validate documents and retrieve validation history
+- [x] Unit and PostgreSQL-backed API tests for GST formats/components, boundaries, arithmetic, saved runs, policy versions, and authorization
+
+### Acceptance criteria
+
+- [x] Deterministic rules are unit-tested; LLM is not involved
+- [x] CGST, SGST, IGST and cess scenarios are handled
+- [x] Rounding boundary at INR 0.01 and beyond-boundary discrepancy are tested
+- [x] GSTIN validation checks structural format only; it does not claim live registration verification
+- [x] Findings retain evidence explaining expected/observed amounts and tolerance
+- [x] Duplicate invoice detection is tenant-scoped on vendor GSTIN and invoice number
+
+**Files/components changed:** `README.md`, `docs/PROJECT_STATUS.md`, migration `packages/backend/migrations/versions/0006_deterministic_validation.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/api/validations.py`, `packages/backend/src/finguard/models/__init__.py`, `packages/backend/src/finguard/models/validation.py`, `packages/backend/src/finguard/ocr/normalize.py`, `packages/backend/src/finguard/schemas/extractions.py`, `packages/backend/src/finguard/schemas/validation.py`, `packages/backend/src/finguard/validation/domain.py`, `tests/test_ocr.py`, `tests/test_validation_domain.py`, and `tests/test_validations_api.py`.
+
+**Checks run:** Full backend suite in the local API container — `45 passed, 1 skipped`; Ruff format and lint — passed; mypy — no issues in 33 source files; `alembic upgrade head` — succeeded on local PostgreSQL; `alembic check` — no model/migration differences. One existing Starlette/httpx deprecation warning remains. The skip is the existing optional LocalStack integration test in this invocation.
+
+**Decisions:** The GSTIN check enforces expected component shape only and does not validate registration/checksum. Tolerance is the greater of absolute and percent-of-expected amount, with percentage stored as a fraction (e.g. `0.01` means 1%). Validation applies to invoices only; PO/GRN documents return `not_applicable` until Milestone 8. The default policy is version 0 and is not stored as a mutable tenant row. Runs retain effective corrected input and a policy snapshot so past findings remain explainable.
+
+**Known limitations:** GSTIN state-code and checksum correctness, live registration, and tax-law eligibility are not verified. Duplicate detection depends on successful extracted data in other tenant documents. M7 does not reconcile to PO/GRN, call an LLM, redact PII, approve invoices, or execute payment.
+
+**Next action:** User reviews Milestone 7 and approves or requests changes before Milestone 8.
 
 ## Decisions and constraints
 
@@ -238,3 +271,10 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 ## Update instructions
 
 After each milestone, record its status/date, completed deliverables, changed files, exact checks and results, decisions, limitations/blockers, and next action. Do not mark a milestone complete unless its acceptance criteria are met. Stop after each milestone and wait for user approval.
+
+### Milestone 7 deterministic validation — 2026-12-18
+
+- Added versioned tenant tolerance policies, saved deterministic findings and invoice validation APIs; checks run against analyst-corrected extraction values.
+- Added tax-component extraction and rules for GST arithmetic, vendor alignment, structural GSTIN shape and duplicates.
+- Verified the full backend suite, Ruff, mypy and migration/model parity.
+- Milestone 7 complete; waiting for explicit approval before Milestone 8.

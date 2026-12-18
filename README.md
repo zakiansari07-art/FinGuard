@@ -78,3 +78,5 @@ pytest
 ```
 
 The backend implements foundation, tenant case management, authentication/authorization, document storage/jobs, and OCR/extraction. Deterministic validation and frontend document workflows are later milestones.
+
+Deterministic invoice validation is available after a successful extraction. Admins can create immutable tenant tolerance versions with `POST /api/v1/tenants/{tenant_id}/validation-policies`; members can run `POST /api/v1/tenants/{tenant_id}/documents/{document_id}/validate` and authorized tenant users can retrieve saved findings. The initial built-in tolerance is INR 0.01 absolute and 0 percent. GSTIN checks validate structure only, not live registration. PO/GRN matching is planned for Milestone 8.

@@ -40,6 +40,10 @@ def test_invoice_extracts_vendor_gstin_amounts_and_field_confidence() -> None:
     assert data["currency"] == "INR"
     assert data["subtotal"] == "10000.00"
     assert data["tax_amount"] == "1800.00"
+    assert data["cgst_amount"] == "900.00"
+    assert data["sgst_amount"] == "900.00"
+    assert data["igst_amount"] is None
+    assert data["cess_amount"] is None
     assert data["total_amount"] == "11800.00"
     assert confidence["total_amount"] == 98.3
 

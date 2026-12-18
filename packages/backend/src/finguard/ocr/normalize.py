@@ -107,6 +107,17 @@ def normalize_ocr(result: OCRResult) -> tuple[dict[str, str | None], dict[str, f
         tax_amount = None
         tax_confidence = None
 
+    tax_components: dict[str, str | None] = {}
+    component_confidence: dict[str, float | None] = {}
+    for field, label in (
+        ("cgst_amount", "cgst"),
+        ("sgst_amount", "sgst"),
+        ("igst_amount", "igst"),
+        ("cess_amount", "cess"),
+    ):
+        line = _line_for(lines, rf"\b{label}\b")
+        tax_components[field], component_confidence[field] = _money(line)
+
     currency_line = next(
         (line for line in lines if re.search(r"\bINR\b|₹", line.text, re.IGNORECASE)), None
     )
@@ -121,6 +132,7 @@ def normalize_ocr(result: OCRResult) -> tuple[dict[str, str | None], dict[str, f
         "subtotal": subtotal,
         "tax_amount": tax_amount,
         "total_amount": total_amount,
+        **tax_components,
     }
     confidence: dict[str, float | None] = {
         "document_type": type_line.confidence if type_line else None,
@@ -133,5 +145,6 @@ def normalize_ocr(result: OCRResult) -> tuple[dict[str, str | None], dict[str, f
         "subtotal": subtotal_confidence,
         "tax_amount": tax_confidence,
         "total_amount": total_confidence,
+        **component_confidence,
     }
     return data, confidence
