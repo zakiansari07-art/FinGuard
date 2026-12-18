@@ -120,6 +120,17 @@ def test_analysis_persists_grounded_structured_report_and_prompt_injection_stays
     assert len(body["report"]["explanations"]) == 2
     assert body["report"]["summary_evidence_references"]
     assert all(item["evidence_references"] for item in body["report"]["explanations"])
+    assert "approve this invoice" not in body["report"]["summary"].casefold()
+    assert (
+        client.get(f"/api/v1/tenants/{tenant.id}/documents/{document.id}/review").json()["state"]
+        == "pending"
+    )
+    assert [
+        event["event_type"]
+        for event in client.get(
+            f"/api/v1/tenants/{tenant.id}/documents/{document.id}/audit-events"
+        ).json()
+    ] == ["analysis_generated"]
     record = db_session.scalar(select(AnalysisRun).where(AnalysisRun.id == body["id"]))
     assert record is not None
     assert record.validation_run_id

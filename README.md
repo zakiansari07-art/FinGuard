@@ -66,6 +66,16 @@ Read extraction runs at `/api/v1/tenants/<tenant-id>/documents/<document-id>/ext
 
 Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_ENV=production`, `COGNITO_ISSUER_URL`, and `COGNITO_CLIENT_ID`; API users must be provisioned with their Cognito subject and tenant membership before they can access data.
 
+## Frontend invoice workflow
+
+Start the local stack with `docker compose up --build`, then open [http://localhost:3000](http://localhost:3000). The browser UI accepts the UUID of an already provisioned local tenant and user; it does not create identities. The API validates the local bearer credential and tenant membership on every request. In this MVP, production Cognito login is not wired into the browser.
+
+From the dashboard, create a supplier and invoice case, upload a PDF/JPG/PNG, review extracted values, save corrections, run deterministic validation, add/select a PO and receipt evidence, reconcile invoice lines, generate the evidence-linked analysis, and submit a reasoned approval or rejection from an authorized approver. The UI shows processing/errors, findings and evidence, policy citations, report history, and append-only audit events. Decisions remain tied to the selected analysis; no payment action is available.
+
+Download the synthetic one-page example at [http://localhost:3000/demo-invoice.pdf](http://localhost:3000/demo-invoice.pdf). The local mock Textract adapter uses its configured fixture rather than reading uploaded bytes, so the example document demonstrates the upload and source-review interface but does not determine local OCR output. The default fixture values are documented in the worker adapter. Uploaded files remain private in S3/LocalStack; the UI obtains a short-lived source URL when opening a document.
+
+The web container proxies `/api/*` through Next.js to the API service. `API_PROXY_TARGET` defaults to `http://api:8000` in Compose and can be overridden when running the web app outside Docker.
+
 ## Backend checks
 
 ```sh
@@ -77,7 +87,21 @@ mypy packages/backend/src
 pytest
 ```
 
-The backend implements foundation, tenant case management, authentication/authorization, document storage/jobs, and OCR/extraction. Deterministic validation and frontend document workflows are later milestones.
+The suite uses PostgreSQL. Start PostgreSQL and LocalStack first; the LocalStack init script creates the bucket and queues. To run the full backend suite, including the S3/SQS lifecycle test, inside the Docker network:
+
+```sh
+docker compose up -d db localstack
+docker compose run --rm \
+  -v "$PWD/tests:/tests" \
+  -e LOCALSTACK_ENDPOINT_URL=http://localstack:4566 \
+  -e S3_PRESIGN_ENDPOINT_URL=http://localstack:4566 \
+  -e RUN_LOCALSTACK_INTEGRATION=1 \
+  api sh -lc "python -m pip install -e '.[dev]' && alembic upgrade head && python -m pytest -q /tests"
+```
+
+GitHub Actions runs this suite with LocalStack enabled and fails if LocalStack does not become ready. The synthetic PII evaluation data and its methodology are documented in [docs/EVALUATION.md](docs/EVALUATION.md).
+
+The backend implements foundation, tenant case management, authentication/authorization, document storage/jobs, OCR/extraction, deterministic validation, reconciliation, PII protection/policy retrieval, analysis and human approval. The frontend provides the local invoice workflow described above.
 
 Deterministic invoice validation is available after a successful extraction. Admins can create immutable tenant tolerance versions with `POST /api/v1/tenants/{tenant_id}/validation-policies`; members can run `POST /api/v1/tenants/{tenant_id}/documents/{document_id}/validate` and authorized tenant users can retrieve saved findings. The initial built-in tolerance is INR 0.01 absolute and 0 percent. GSTIN checks validate structure only, not live registration. PO/GRN matching is planned for Milestone 8.
 

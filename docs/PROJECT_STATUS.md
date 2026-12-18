@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
-**Overall status:** Awaiting approval to continue  
-**Current milestone:** 11 — Human approval and audit (complete)
+**Overall status:** Milestone 13 complete; awaiting approval to continue
+**Current milestone:** 13 — Testing and hardening (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -23,8 +23,8 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 9 | PII protection and policy RAG | Complete |
 | 10 | LangGraph workflow and report generation | Complete |
 | 11 | Human approval and audit | Complete |
-| 12 | Frontend integration | Not started |
-| 13 | Testing and hardening | Not started |
+| 12 | Frontend integration | Complete |
+| 13 | Testing and hardening | Complete |
 | 14 | Terraform and optional AWS deployment | Not started |
 | 15 | Portfolio documentation and demonstration | Not started |
 
@@ -342,7 +342,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** The approval and audit flow is API-only; the reviewer UI is Milestone 12. Restricted exception handling for blocking findings was not included in the approved MVP scope. No live AWS services were used.
 
-**Next action:** Await user approval before starting Milestone 12.
+**Next action:** Milestone 11 approved; Milestone 12 completed.
 
 ## Decisions and constraints
 
@@ -420,3 +420,52 @@ After each milestone, record its status/date, completed deliverables, changed fi
 - Added configurable policy embeddings, versioned approval-gated policy ingestion and tenant/effective-date-filtered pgvector retrieval.
 - Verified redaction/preservation, RAG authorization/effective filtering, worker integration, all backend tests, static checks and fresh migration chain.
 - Milestone 9 complete; waiting for explicit approval before Milestone 10.
+
+### Milestone 12 frontend integration — 2026-12-18
+
+**Status:** Complete; awaiting user approval before Milestone 13.
+
+**Deliverables:**
+
+- [x] Local sign-in for provisioned tenant/user UUIDs, tenant dashboard, supplier/case creation, and secure direct-to-storage invoice upload.
+- [x] Processing status, extraction confidence and correction UI; deterministic validation and PO/GRN reconciliation with evidence snapshots.
+- [x] Evidence-linked analysis, approved policy citations, analysis history, explicit human decision controls, and append-only audit history.
+- [x] Responsive loading, empty, validation, processing, authorization/API error, and failure states; source document preview link.
+- [x] Synthetic sample invoice and local API proxy configuration.
+
+**Acceptance criteria:** The UI supports the implemented invoice workflow; all API calls still rely on backend tenant and role authorization; the UI has workflow states and errors; the sample document contains synthetic values.
+
+**Files changed:** `apps/web/src/app/page.tsx`, `apps/web/src/app/workbench.tsx`, `apps/web/src/app/globals.css`, `apps/web/src/app/layout.tsx`, `apps/web/src/lib/finguard.ts`, `apps/web/next.config.mjs`, `apps/web/public/demo-invoice.pdf`, `docker-compose.yml`, `README.md`, and this status file.
+
+**Checks run:** `docker compose exec -T web npm run lint` — passed; `docker compose exec -T web npm run typecheck` — passed; `docker compose exec -T web npm run build` — passed; `docker compose config --quiet` — passed; HTTP smoke checks — app `200`, demo PDF `200`, API proxy `/api/v1` `200`; `git diff --check` — passed.
+
+**Decisions:** Local sign-in stores only the local development identity in browser `sessionStorage`; the API validates identity and permissions for every call. Next.js rewrites `/api/*` through the web server to avoid browser CORS configuration for backend calls. S3 uploads still use the short-lived presigned URL directly. Polling refreshes the dashboard without reloading the selected invoice details or overwriting in-progress corrections.
+
+**Known limitations:** The web login is local development only; production Cognito browser sign-in remains unconfigured. The local OCR mock consumes its configured fixture and does not read uploaded bytes, so the synthetic PDF does not drive extraction output. A full authenticated browser workflow was not smoke-tested because the local database has no provisioned tenant/user rows. No live AWS services were used. Automated end-to-end coverage belongs to Milestone 13.
+
+**Next action:** Milestone 12 approved; Milestone 13 completed.
+
+### Milestone 13 testing and hardening — 2026-12-18
+
+**Status:** Complete; awaiting user approval before Milestone 14.
+
+**Deliverables:**
+
+- [x] Added a PostgreSQL-backed end-to-end test for vendor/case setup, upload validation, worker OCR/redaction, deterministic validation, PO/GRN reconciliation, analysis, a separate approver decision, and audit history.
+- [x] Strengthened prompt-injection regression coverage to assert the untrusted note cannot approve an invoice or create a decision event.
+- [x] Added three synthetic PII evaluation examples and automated checks for detection, redaction, and preservation of GSTIN, invoice IDs, currency, and amounts; documented method and limits in `docs/EVALUATION.md`.
+- [x] CI now fails clearly when LocalStack readiness times out, checks Ruff formatting, audits frontend dependencies, and runs a frontend production build.
+- [x] Upgraded the pinned PostCSS development dependency to a patched release after `npm audit` identified a high-severity advisory.
+- [x] Documented a repeatable local command for the PostgreSQL and LocalStack integration suite.
+
+**Acceptance criteria:** Critical invoice workflow is automated end-to-end; backend tests run against PostgreSQL and LocalStack in CI; authorization, tenant isolation, PII, prompt injection, idempotency, retry and failure recovery have regression coverage; evaluation dataset includes methodology and limitations; local emulation boundaries are documented.
+
+**Files changed:** `.github/workflows/ci.yml`, `README.md`, `docs/EVALUATION.md`, `docs/PROJECT_STATUS.md`, `apps/web/package.json`, `apps/web/package-lock.json`, `tests/test_analysis_api.py`, `tests/test_evaluation_dataset.py`, `tests/test_invoice_workflow_e2e.py`, and `tests/data/pii_evaluation.jsonl`.
+
+**Checks run:** Backend plus LocalStack integration suite — `68 passed`; `ruff check . /tests` — passed; `ruff format --check . /tests` — passed (134 files); `mypy packages/backend/src services/api` — no issues in 52 source files; empty temporary PostgreSQL database `alembic upgrade head` — passed; `alembic check` — no model/migration differences; frontend clean install plus `npm audit`, lint, typecheck and production build — passed, with 0 reported vulnerabilities; Docker Compose validation, workflow YAML parsing and `git diff --check` — passed.
+
+**Decisions:** The workflow test runs against the real FastAPI routes and worker with PostgreSQL, while mocking only the external object store upload/signature calls. LocalStack remains enabled in CI for the document storage/queue lifecycle test. The evaluation set is intentionally small and synthetic; it is a regression check, not a statistical PII quality benchmark.
+
+**Known limitations:** LocalStack does not validate AWS IAM, Cognito, Textract, networking, or production cloud failures. PII evaluation data is small and cannot establish complete detection or removal. The browser UI is covered by lint/type/build and the core workflow by backend integration tests; no real AWS or OpenAI calls were made.
+
+**Next action:** Stop and wait for explicit approval before starting Milestone 14.

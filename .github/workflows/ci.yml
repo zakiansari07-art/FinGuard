@@ -52,13 +52,22 @@ jobs:
           cache: pip
       - run: python -m pip install -e '.[dev]'
       - run: |
+          ready=false
           for attempt in $(seq 1 30); do
-            curl -fsS http://localhost:4566/_localstack/health >/dev/null && break
+            if curl -fsS http://localhost:4566/_localstack/health >/dev/null; then
+              ready=true
+              break
+            fi
             sleep 2
           done
+          if [ "$ready" != true ]; then
+            echo "LocalStack did not become healthy within 60 seconds" >&2
+            exit 1
+          fi
           bash infra/localstack/init/10-finguard.sh
       - run: alembic upgrade head
       - run: ruff check .
+      - run: ruff format --check .
       - run: mypy packages/backend/src services/api
       - run: pytest
 
@@ -72,6 +81,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install
+      - run: npm ci
+      - run: npm audit
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run build

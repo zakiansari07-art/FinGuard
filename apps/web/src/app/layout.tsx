@@ -1,8 +1,8 @@
 import "./globals.css";
 
 export const metadata = {
-  title: "FinGuard",
-  description: "Accounts payable compliance and reconciliation copilot",
+  title: "FinGuard | Invoice workspace",
+  description: "Evidence-led accounts payable compliance and reconciliation for Indian SMEs.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

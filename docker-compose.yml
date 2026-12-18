@@ -101,6 +101,8 @@ services:
   web:
     image: node:22-alpine
     working_dir: /app
+    environment:
+      API_PROXY_TARGET: ${API_PROXY_TARGET:-http://api:8000}
     volumes:
       - ./apps/web:/app
       - web_node_modules:/app/node_modules
