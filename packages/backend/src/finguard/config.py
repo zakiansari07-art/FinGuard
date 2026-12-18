@@ -2,6 +2,31 @@ import os
 from functools import lru_cache
 
 from pydantic import BaseModel, field_validator
+from sqlalchemy.engine import URL
+
+
+def _database_url_from_environment() -> str:
+    explicit_url = os.getenv("DATABASE_URL")
+    if explicit_url:
+        return explicit_url
+
+    host = os.getenv("DATABASE_HOST")
+    if not host:
+        return "postgresql+psycopg://finguard:finguard@localhost:5432/finguard"
+
+    username = os.getenv("DATABASE_USER")
+    password = os.getenv("DATABASE_PASSWORD")
+    if not username or not password:
+        raise ValueError("DATABASE_USER and DATABASE_PASSWORD are required with DATABASE_HOST")
+
+    return URL.create(
+        drivername="postgresql+psycopg",
+        username=username,
+        password=password,
+        host=host,
+        port=int(os.getenv("DATABASE_PORT", "5432")),
+        database=os.getenv("DATABASE_NAME", "finguard"),
+    ).render_as_string(hide_password=False)
 
 
 class Settings(BaseModel):
@@ -74,9 +99,7 @@ class Settings(BaseModel):
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             cognito_issuer_url=os.getenv("COGNITO_ISSUER_URL") or None,
             cognito_client_id=os.getenv("COGNITO_CLIENT_ID") or None,
-            database_url=os.getenv(
-                "DATABASE_URL", "postgresql+psycopg://finguard:finguard@localhost:5432/finguard"
-            ),
+            database_url=_database_url_from_environment(),
             aws_region=os.getenv("AWS_DEFAULT_REGION", "ap-south-1"),
             s3_bucket=os.getenv("S3_BUCKET", "finguard-documents"),
             s3_endpoint_url=os.getenv("S3_ENDPOINT_URL") or None,
