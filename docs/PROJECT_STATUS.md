@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 7 — Deterministic validation (complete)
+**Current milestone:** 8 — PO and GRN reconciliation (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -19,7 +19,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 5 | Document management and background jobs | Complete |
 | 6 | OCR and information extraction | Complete |
 | 7 | Deterministic validation | Complete |
-| 8 | PO and GRN reconciliation | Not started |
+| 8 | PO and GRN reconciliation | Complete |
 | 9 | PII protection and policy RAG | Not started |
 | 10 | LangGraph workflow and report generation | Not started |
 | 11 | Human approval and audit | Not started |
@@ -185,7 +185,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 7 — Deterministic validation
 
-**Status:** Complete; awaiting approval to begin Milestone 8.
+**Status:** Complete; user approved Milestone 8 on 2026-12-18.
 
 ### Deliverables
 
@@ -214,7 +214,39 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** GSTIN state-code and checksum correctness, live registration, and tax-law eligibility are not verified. Duplicate detection depends on successful extracted data in other tenant documents. M7 does not reconcile to PO/GRN, call an LLM, redact PII, approve invoices, or execute payment.
 
-**Next action:** User reviews Milestone 7 and approves or requests changes before Milestone 8.
+**Next action:** Milestone 7 approved; Milestone 8 completed.
+
+## Completed milestone: 8 — PO and GRN reconciliation
+
+**Status:** Complete; awaiting approval to begin Milestone 9.
+
+### Deliverables
+
+- [x] Tenant-scoped purchase order and PO line records with vendor ownership, number uniqueness, quantity, unit price and amount
+- [x] Goods receipt and receipt line records tied to PO lines; multiple GRNs aggregate against ordered quantities
+- [x] Tenant-protected APIs to create/list/retrieve POs and create/list their GRNs
+- [x] Deterministic invoice-to-PO reconciliation using the extracted PO number and analyst-supplied structured invoice lines
+- [x] Findings for missing PO/GRN, ambiguous or unmatched items, quantity, unit price, line amount, over-receipt, invoice over-receipt and partial receipt
+- [x] Saved reconciliation runs retain invoice lines, PO/GRN evidence and tolerance snapshot for reproducibility
+- [x] Tests cover matching, price/quantity/amount discrepancies, multiple partial receipts, missing GRN semantics, authorization and tenant isolation
+
+### Acceptance criteria
+
+- [x] Quantity and price discrepancies are detected with structured evidence
+- [x] Partial receipts aggregate across GRNs and identify outstanding quantity
+- [x] Missing GRN is marked incomplete evidence and explicitly does not prove non-delivery
+- [x] Matching rules and persisted evidence are reproducible and tested
+- [x] Initial one invoice to one PO workflow is supported; multiple POs are not implemented
+
+**Files/components changed:** `README.md`, `docs/PROJECT_STATUS.md`, migration `packages/backend/migrations/versions/0007_po_grn_reconciliation.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/api/reconciliation.py`, `packages/backend/src/finguard/models/__init__.py`, `packages/backend/src/finguard/models/procurement.py`, `packages/backend/src/finguard/reconciliation/domain.py`, `packages/backend/src/finguard/schemas/reconciliation.py`, `tests/test_reconciliation_api.py`, and `tests/test_reconciliation_domain.py`.
+
+**Checks run:** Full backend suite in the local API container — `52 passed, 1 skipped`; Ruff format and lint — passed; mypy — no issues in 37 source files; M8 Alembic downgrade/upgrade — succeeded; `alembic check` — no model/migration differences; `git diff --check` — passed. One existing Starlette/httpx deprecation warning remains. The skip is the existing optional LocalStack integration test in this invocation.
+
+**Decisions:** PO and GRN structured evidence is entered through tenant-scoped creation APIs; this milestone does not expose edit or delete endpoints. Invoice table extraction is not currently available in the OCR normalizer, so invoice line detail is submitted with the reconciliation request; each run stores a snapshot. Matching uses item code when both sides provide one, otherwise normalized descriptions. Quantity overages are discrepancies; underbilling can be valid partial billing. Price and amount checks use the latest M7 tenant tolerance or the M7 default.
+
+**Known limitations:** OCR does not extract invoice item tables yet; no automatic mapping from source PO/GRN document OCR into these records exists. The initial model allows one linked PO per invoice; multi-PO matching is future scope. No ERP integrations are included.
+
+**Next action:** User reviews Milestone 8 and approves or requests changes before Milestone 9.
 
 ## Decisions and constraints
 
@@ -278,3 +310,10 @@ After each milestone, record its status/date, completed deliverables, changed fi
 - Added tax-component extraction and rules for GST arithmetic, vendor alignment, structural GSTIN shape and duplicates.
 - Verified the full backend suite, Ruff, mypy and migration/model parity.
 - Milestone 7 complete; waiting for explicit approval before Milestone 8.
+
+### Milestone 8 PO and GRN reconciliation — 2026-12-18
+
+- Added tenant-scoped purchase orders, PO lines, multiple goods receipts, and saved reconciliation runs.
+- Implemented deterministic matching and structured discrepancy/incomplete-evidence findings.
+- Verified targeted reconciliation tests, Ruff, mypy and Alembic migration parity.
+- Milestone 8 complete; waiting for explicit approval before Milestone 9.

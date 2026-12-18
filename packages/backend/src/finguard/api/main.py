@@ -9,6 +9,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from finguard.api.case_management import router as case_management_router
 from finguard.api.documents import router as documents_router
 from finguard.api.extractions import router as extractions_router
+from finguard.api.reconciliation import router as reconciliation_router
 from finguard.api.validations import router as validations_router
 from finguard.config import get_settings
 from finguard.database import check_database, dispose_database
@@ -29,6 +30,7 @@ app.include_router(case_management_router)
 app.include_router(documents_router)
 app.include_router(extractions_router)
 app.include_router(validations_router)
+app.include_router(reconciliation_router)
 
 
 @app.exception_handler(Exception)
