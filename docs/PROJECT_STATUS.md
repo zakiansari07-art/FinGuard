@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 10 — LangGraph workflow and report generation (complete)
+**Current milestone:** 11 — Human approval and audit (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -22,7 +22,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 8 | PO and GRN reconciliation | Complete |
 | 9 | PII protection and policy RAG | Complete |
 | 10 | LangGraph workflow and report generation | Complete |
-| 11 | Human approval and audit | Not started |
+| 11 | Human approval and audit | Complete |
 | 12 | Frontend integration | Not started |
 | 13 | Testing and hardening | Not started |
 | 14 | Terraform and optional AWS deployment | Not started |
@@ -283,7 +283,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 10 — LangGraph workflow and report generation
 
-**Status:** Complete; awaiting approval to begin Milestone 11.
+**Status:** Complete; user approved Milestone 11.
 
 ### Deliverables
 
@@ -311,7 +311,38 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** Analysis currently runs synchronously in the API request after persisting a processing row; a later background-job design may be needed for slow workflows. Presidio and prompt instructions reduce risk but cannot guarantee complete PII removal or prevent all prompt injection. LLM-generated prose remains advisory and requires human review; approval is Milestone 11.
 
-**Next action:** Await user approval before starting Milestone 11.
+**Next action:** Milestone 10 approved; completed Milestone 11.
+
+## Completed milestone: 11 — Human approval and audit
+
+**Status:** Complete; awaiting approval to begin Milestone 12.
+
+### Deliverables
+
+- [x] Review-status endpoint reports awaiting analysis, failed, pending, approved, rejected or stale/reanalysis-required states
+- [x] Approver-only final approve/reject endpoint requires a reason and is tied to a specific completed analysis
+- [x] Analysis requester and invoice-case creator cannot approve their own work
+- [x] Tenant-scoped append-only audit API records analysis generation, extraction corrections, and approval/rejection actor, reason and source-run IDs
+- [x] PostgreSQL triggers prevent audit-event updates, deletes and truncation; a unique database index prevents multiple decisions for one analysis
+- [x] Corrections and newer validation, reconciliation or analysis versions make prior approval non-current and require fresh review
+
+### Acceptance criteria
+
+- [x] Each analyzed invoice remains pending until a human decision is recorded; there is no automatic approval path
+- [x] Self-approval is rejected and decision access requires the approver role
+- [x] Decisions reference the exact analysis and its extraction, validation and reconciliation run IDs
+- [x] Analysis, correction and decision history is attributable, tenant-scoped and immutable
+- [x] No payment execution capability was introduced
+
+**Files/components changed:** `README.md`, `docs/PROJECT_STATUS.md`, migration files `packages/backend/migrations/versions/0010_human_approval_audit.py`, `0011_audit_event_order.py` and `0012_analysis_version_order.py`, `packages/backend/src/finguard/api/analysis.py`, `packages/backend/src/finguard/api/extractions.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/api/reviews.py`, `packages/backend/src/finguard/models/analysis.py`, `packages/backend/src/finguard/models/audit.py`, `packages/backend/src/finguard/models/__init__.py`, `packages/backend/src/finguard/schemas/reviews.py`, and `tests/test_reviews_api.py`.
+
+**Checks run:** Full backend suite in the local API container — `64 passed, 1 skipped`; Ruff lint and formatting — passed; mypy — no issues in 50 source files; `alembic upgrade head` across the full chain against an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; `docker compose config --quiet` — passed. The temporary migration database was dropped after verification. The skip is the existing optional LocalStack integration test.
+
+**Decisions:** A final decision is an immutable `invoice_decision` audit event, with a database uniqueness constraint allowing one per analysis. An analysis remains historically recorded after source changes, but the review endpoint marks it stale; the current analysis must then be regenerated and decided separately. Audit events and analysis versions use database identity columns for deterministic ordering when timestamps tie.
+
+**Known limitations:** The approval and audit flow is API-only; the reviewer UI is Milestone 12. Restricted exception handling for blocking findings was not included in the approved MVP scope. No live AWS services were used.
+
+**Next action:** Await user approval before starting Milestone 12.
 
 ## Decisions and constraints
 

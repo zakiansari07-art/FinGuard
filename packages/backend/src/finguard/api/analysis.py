@@ -12,6 +12,7 @@ from finguard.database import get_session
 from finguard.models import (
     AnalysisRun,
     AnonymizedDocumentContent,
+    AuditEvent,
     Document,
     ExtractionCorrection,
     ExtractionRun,
@@ -58,7 +59,7 @@ def create_analysis(
     document_id: UUID,
     payload: AnalysisCreate,
     db: Annotated[Session, Depends(get_session)],
-    _: Annotated[Membership, Depends(write_tenant)],
+    membership: Annotated[Membership, Depends(write_tenant)],
 ) -> AnalysisRun:
     document = db.scalar(
         select(Document).where(
@@ -104,6 +105,23 @@ def create_analysis(
     if validation is None or reconciliation is None:
         raise HTTPException(
             status_code=409, detail="Completed validation and reconciliation are required"
+        )
+    latest_correction = db.scalar(
+        select(ExtractionCorrection)
+        .where(
+            ExtractionCorrection.tenant_id == tenant_id,
+            ExtractionCorrection.extraction_run_id == extraction.id,
+        )
+        .order_by(ExtractionCorrection.correction_order.desc())
+        .limit(1)
+    )
+    if latest_correction and (
+        latest_correction.created_at > validation.created_at
+        or latest_correction.created_at > reconciliation.created_at
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Validation and reconciliation must be rerun after extraction corrections",
         )
     redacted = db.scalar(
         select(AnonymizedDocumentContent).where(
@@ -181,6 +199,10 @@ def create_analysis(
         extraction_run_id=extraction.id,
         validation_run_id=validation.id,
         reconciliation_run_id=reconciliation.id,
+        requested_by_id=membership.user_id,
+        extraction_correction_order=(
+            latest_correction.correction_order if latest_correction else None
+        ),
         status="processing",
         provider=settings.llm_provider,
         model=settings.llm_model,
@@ -250,6 +272,22 @@ def create_analysis(
     record.completed_at = datetime.now(UTC)
     if record.status == "failed":
         record.report = None
+    db.add(
+        AuditEvent(
+            tenant_id=tenant_id,
+            document_id=document_id,
+            analysis_run_id=record.id,
+            actor_id=membership.user_id,
+            event_type="analysis_generated",
+            details={
+                "status": record.status,
+                "failure_code": record.failure_code,
+                "extraction_run_id": str(extraction.id),
+                "validation_run_id": str(validation.id),
+                "reconciliation_run_id": str(reconciliation.id),
+            },
+        )
+    )
     db.commit()
     db.refresh(record)
     return record
@@ -278,6 +316,6 @@ def list_analysis(
         db.scalars(
             select(AnalysisRun)
             .where(AnalysisRun.tenant_id == tenant_id, AnalysisRun.document_id == document_id)
-            .order_by(AnalysisRun.created_at.desc())
+            .order_by(AnalysisRun.analysis_order.desc())
         ).all()
     )

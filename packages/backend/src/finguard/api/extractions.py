@@ -10,7 +10,7 @@ from finguard import queue
 from finguard.auth import require_tenant_roles
 from finguard.config import get_settings
 from finguard.database import get_session
-from finguard.models import Document, ExtractionCorrection, ExtractionRun
+from finguard.models import AuditEvent, Document, ExtractionCorrection, ExtractionRun
 from finguard.models.identity import Membership
 from finguard.schemas.extractions import (
     ExtractionCorrectionCreate,
@@ -179,6 +179,22 @@ def correct_extracted_field(
         created_by_id=membership.user_id,
     )
     db.add(correction)
+    db.flush()
+    db.add(
+        AuditEvent(
+            tenant_id=tenant_id,
+            document_id=document_id,
+            analysis_run_id=None,
+            actor_id=membership.user_id,
+            event_type="extraction_corrected",
+            details={
+                "correction_id": str(correction.id),
+                "extraction_run_id": str(run_id),
+                "field_name": field_name,
+                "correction_order": correction.correction_order,
+            },
+        )
+    )
     db.commit()
     db.refresh(correction)
     return correction
