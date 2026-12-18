@@ -106,6 +106,7 @@ Use the same Boto3 S3/SQS adapters locally and in AWS, configured by endpoint an
 ## Security, PII and AI controls
 
 - Verify production Cognito JWTs; enforce backend RBAC and tenant scoping on every access path. Local development authentication must not be accepted in production configuration.
+- Use local-only `Bearer local:<user-uuid>` credentials in development. In production, verify Cognito access-token signatures, issuer, expiration, token use and app client ID; resolve the Cognito subject to a provisioned user and authorize through database membership roles (`admin`, `member`, `approver`). Approvers are read-only until approval APIs are implemented.
 - Keep originals unchanged in private object storage. Apply Presidio Analyzer and Anonymizer to relevant extracted text before LLM transmission; do not send full original documents by default.
 - Detect configurable Indian PII recognizers for PAN, Aadhaar, bank account numbers, phone numbers, emails and personal addresses. Preserve GSTIN, invoice identifiers and financial amounts when required for validation/reconciliation. Store/use separate anonymized LLM input; test both detection/redaction and false positives.
 - Presidio reduces exposure but does not guarantee complete removal or prevent prompt injection. Treat document text, OCR, policies and user notes as untrusted; delimit and label evidence, apply instruction hierarchy, validate structured outputs, and require evidence references for AI claims.

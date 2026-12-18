@@ -28,18 +28,27 @@ Create a local tenant record before using tenant-scoped case/vendor routes:
 docker compose exec db psql -U finguard -d finguard -c "INSERT INTO tenants (id, name, slug) VALUES ('00000000-0000-4000-8000-000000000001', 'Demo Company', 'demo') ON CONFLICT (slug) DO NOTHING"
 ```
 
+For local development, create a user and grant tenant membership:
+
+```sh
+docker compose exec db psql -U finguard -d finguard -c "INSERT INTO users (id, email, display_name) VALUES ('00000000-0000-4000-8000-000000000002', 'developer@example.test', 'Local Developer') ON CONFLICT (id) DO NOTHING"
+docker compose exec db psql -U finguard -d finguard -c "INSERT INTO memberships (tenant_id, user_id, role) VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'admin') ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = 'admin'"
+```
+
 Create a vendor and case using the returned tenant ID:
 
 ```sh
 curl -X POST http://localhost:8000/api/v1/tenants/00000000-0000-4000-8000-000000000001/vendors \
+  -H 'Authorization: Bearer local:00000000-0000-4000-8000-000000000002' \
   -H 'Content-Type: application/json' \
   -d '{"name":"Example Supplier","gstin":"27ABCDE1234F1Z5"}'
 curl -X POST http://localhost:8000/api/v1/tenants/00000000-0000-4000-8000-000000000001/cases \
+  -H 'Authorization: Bearer local:00000000-0000-4000-8000-000000000002' \
   -H 'Content-Type: application/json' \
   -d '{"vendor_id":"<vendor-id-from-first-response>"}'
 ```
 
-Case/vendor routes are not authenticated until Milestone 4; use them only in the local development environment.
+Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_ENV=production`, `COGNITO_ISSUER_URL`, and `COGNITO_CLIENT_ID`; API users must be provisioned with their Cognito subject and tenant membership before they can access data.
 
 ## Backend checks
 

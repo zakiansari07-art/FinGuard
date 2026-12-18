@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 3 — Database and case management (complete)  
+**Current milestone:** 4 — Authentication and authorization (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -15,7 +15,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 1 | Architecture and technical design | Complete |
 | 2 | Project foundation | Complete |
 | 3 | Database and case management | Complete |
-| 4 | Authentication and authorization | Not started |
+| 4 | Authentication and authorization | Complete |
 | 5 | Document management and background jobs | Not started |
 | 6 | OCR and information extraction | Not started |
 | 7 | Deterministic validation | Not started |
@@ -63,7 +63,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 3 — Database and case management
 
-**Status:** Complete; awaiting approval to begin Milestone 4.
+**Status:** Complete; user approved Milestone 4 on 2026-12-18.
 
 ### Deliverables
 
@@ -85,7 +85,37 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 **Checks run:** `pytest -q` against local PostgreSQL — 7 passed; `ruff check packages/backend/src services/api tests packages/backend/migrations` — passed; `mypy packages/backend/src services/api` — passed; `alembic upgrade head` from an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; Python compilation, YAML parsing, and `git diff --check` — passed. Alembic verification database was removed after the check. One upstream AnyIO deprecation warning remains in the host pytest environment.  
 **Decisions:** Case and vendor routes use a tenant ID in the path and enforce tenant filters. Composite foreign keys also prevent cross-tenant vendor/case/document links. Vendor GSTIN values are trimmed by Pydantic and uppercased; structural GSTIN validation remains Milestone 7.  
 **Known limitations:** Authentication and membership authorization arrive in Milestone 4; tenant-scoped case/vendor routes are local-development only until then. Document records exist, but upload/storage APIs are Milestone 5.  
-**Next action:** User reviews Milestone 3 and approves or requests changes. Do not begin Milestone 4 before approval.
+**Next action:** Milestone 3 approved; completed Milestone 4.
+
+## Completed milestone: 4 — Authentication and authorization
+
+**Status:** Complete; awaiting approval to begin Milestone 5.
+
+### Deliverables
+
+- [x] Local-only development bearer credentials
+- [x] Cognito access-token verification using JWKS, RS256 signature, issuer, expiry, token use and app client ID
+- [x] Cognito subject mapping to provisioned users
+- [x] Tenant membership roles: admin, member and approver
+- [x] Backend membership and role dependencies on tenant-scoped vendor/case endpoints
+- [x] Tests for missing/invalid credentials, local-mode boundary, role permissions, Cognito claims/signatures and tenant isolation
+
+### Acceptance criteria
+
+- [x] Protected endpoints reject missing and invalid credentials
+- [x] Authorization is enforced by backend dependencies
+- [x] Cross-tenant access is rejected safely
+- [x] Local authentication cannot be used outside local configuration
+
+**Files/components changed:** `packages/backend/src/finguard/auth.py`, `packages/backend/src/finguard/config.py`, identity models and API guards, Alembic migration `0003_authentication`, `tests/conftest.py`, `tests/test_auth.py`, `tests/test_case_management.py`, `pyproject.toml`, `.env.example`, `docker-compose.yml`, `README.md`, `docs/ARCHITECTURE.md`.
+
+**Checks run:** `pytest -q` against local PostgreSQL — 17 passed; Ruff and mypy — passed; `alembic upgrade head` from an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; API readiness — passed; Python compilation, Compose/CI YAML parsing, and `git diff --check` — passed. The host pytest environment emitted one upstream AnyIO deprecation warning. The temporary migration database was removed.
+
+**Decisions:** Local authentication uses `Bearer local:<user-uuid>` only when `APP_ENV=local`. Cognito access tokens are validated against the configured issuer/client and map through `users.identity_subject`. Admin/member can write; approvers can read tenant case/vendor data and are reserved for approval actions in a later milestone.
+
+**Known limitations:** User identity and tenant membership provisioning is currently an administrative database operation. Offline JWT verification does not detect token revocation before expiry; use short-lived access tokens. No real Cognito user pool or AWS resource was provisioned or tested.
+
+**Next action:** User reviews Milestone 4 and approves or requests changes. Do not begin Milestone 5 before approval.
 
 ## Decisions and constraints
 
@@ -118,7 +148,13 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 - Added tenant/user/membership/vendor/invoice-case/document data models and PostgreSQL migration.
 - Added tenant-scoped vendor and case APIs with duplicate/relationship conflict handling.
 - Verified fresh-database migration, migration/model parity, tenant isolation and CRUD behavior.
-- Milestone 3 complete; waiting for user approval before Milestone 4.
+- Milestone 3 complete; user approved Milestone 4 on 2026-12-18.
+
+### Milestone 4 authentication — 2026-12-18
+
+- Added local-only development credentials and Cognito access-token verification with database-backed tenant roles.
+- Protected vendor/case routes and verified authentication, authorization, cross-tenant rejection and JWT validation.
+- Milestone 4 complete; waiting for user approval before Milestone 5.
 
 ## Update instructions
 
