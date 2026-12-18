@@ -1,4 +1,4 @@
-"""Initialize migration tracking; business tables arrive in Milestone 3."""
+"""Initialize migration tracking."""
 
 from collections.abc import Sequence
 

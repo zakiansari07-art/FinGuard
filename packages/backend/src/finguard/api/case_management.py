@@ -1,0 +1,110 @@
+from collections.abc import Sequence
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from finguard.database import get_session
+from finguard.models import InvoiceCase, Tenant, Vendor
+from finguard.schemas.case_management import CaseCreate, CaseRead, VendorCreate, VendorRead
+
+router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["case-management"])
+
+
+def _tenant_or_404(db: Session, tenant_id: UUID) -> None:
+    if db.scalar(select(Tenant.id).where(Tenant.id == tenant_id)) is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+
+def _commit_or_conflict(db: Session) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409, detail="The record conflicts with existing tenant data"
+        ) from exc
+
+
+@router.post("/vendors", response_model=VendorRead, status_code=status.HTTP_201_CREATED)
+def create_vendor(
+    tenant_id: UUID,
+    payload: VendorCreate,
+    db: Annotated[Session, Depends(get_session)],
+) -> Vendor:
+    _tenant_or_404(db, tenant_id)
+    vendor = Vendor(tenant_id=tenant_id, name=payload.name, gstin=payload.gstin)
+    db.add(vendor)
+    _commit_or_conflict(db)
+    db.refresh(vendor)
+    return vendor
+
+
+@router.get("/vendors", response_model=list[VendorRead])
+def list_vendors(
+    tenant_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    limit: int = Query(default=50, ge=1, le=100),
+) -> Sequence[Vendor]:
+    _tenant_or_404(db, tenant_id)
+    return db.scalars(
+        select(Vendor).where(Vendor.tenant_id == tenant_id).order_by(Vendor.name).limit(limit)
+    ).all()
+
+
+@router.post("/cases", response_model=CaseRead, status_code=status.HTTP_201_CREATED)
+def create_case(
+    tenant_id: UUID,
+    payload: CaseCreate,
+    db: Annotated[Session, Depends(get_session)],
+) -> InvoiceCase:
+    _tenant_or_404(db, tenant_id)
+    if (
+        payload.vendor_id is not None
+        and db.scalar(
+            select(Vendor.id).where(Vendor.id == payload.vendor_id, Vendor.tenant_id == tenant_id)
+        )
+        is None
+    ):
+        raise HTTPException(status_code=422, detail="Vendor must belong to the case tenant")
+
+    case = InvoiceCase(tenant_id=tenant_id, vendor_id=payload.vendor_id)
+    db.add(case)
+    _commit_or_conflict(db)
+    db.refresh(case)
+    return case
+
+
+@router.get("/cases", response_model=list[CaseRead])
+def list_cases(
+    tenant_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    limit: int = Query(default=50, ge=1, le=100),
+) -> Sequence[InvoiceCase]:
+    _tenant_or_404(db, tenant_id)
+    return db.scalars(
+        select(InvoiceCase)
+        .where(InvoiceCase.tenant_id == tenant_id)
+        .order_by(InvoiceCase.created_at.desc())
+        .limit(limit)
+    ).all()
+
+
+@router.get("/cases/{case_id}", response_model=CaseRead)
+def get_case(
+    tenant_id: UUID,
+    case_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+) -> InvoiceCase:
+    case = db.scalar(
+        select(InvoiceCase).where(
+            InvoiceCase.id == case_id,
+            InvoiceCase.tenant_id == tenant_id,
+        )
+    )
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return case

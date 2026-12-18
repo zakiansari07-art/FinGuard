@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 2 — Project foundation (complete)  
+**Current milestone:** 3 — Database and case management (complete)  
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -14,7 +14,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | --- | --- | --- |
 | 1 | Architecture and technical design | Complete |
 | 2 | Project foundation | Complete |
-| 3 | Database and case management | Not started |
+| 3 | Database and case management | Complete |
 | 4 | Authentication and authorization | Not started |
 | 5 | Document management and background jobs | Not started |
 | 6 | OCR and information extraction | Not started |
@@ -35,7 +35,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 2 — Project foundation
 
-**Status:** Complete; awaiting approval to begin Milestone 3.
+**Status:** Complete; user approved Milestone 3 on 2026-12-18.
 
 ### Deliverables
 
@@ -59,7 +59,33 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 **Files/components changed:** `.gitignore`, `.env.example`, `README.md`, `pyproject.toml`, `docker-compose.yml`, `alembic.ini`, `packages/backend/`, `services/api/`, `services/worker/`, `infra/terraform/`, `apps/web/`, `tests/test_health.py`, `.github/workflows/ci.yml`.  
 **Checks run:** `pytest -q` — 3 passed; `ruff check packages/backend/src services/api` — passed; `mypy packages/backend/src services/api` — passed; `npm run lint` and `npm run typecheck` in the web container — passed; `docker compose ps` — API, web, PostgreSQL and LocalStack running; `docker compose exec -T api alembic upgrade head` — succeeded; API `/health`, `/api/v1`, `/ready` and web HTTP smoke checks — passed; Python compilation, YAML/JSON parsing and offline migration SQL generation — passed. The host pytest environment emitted an upstream AnyIO deprecation warning.  
 **Known limitations:** Migration `0001_foundation` intentionally creates only Alembic version tracking; business tables belong to Milestone 3. The worker package is a placeholder until queue processing in Milestone 5. Ruff/mypy were installed temporarily in the API container for checks and are available in CI through the dev dependency group.  
-**Next action:** User reviews Milestone 2 and approves or requests changes; do not begin Milestone 3 before approval.
+**Next action:** Milestone 2 approved; completed Milestone 3.
+
+## Completed milestone: 3 — Database and case management
+
+**Status:** Complete; awaiting approval to begin Milestone 4.
+
+### Deliverables
+
+- [x] SQLAlchemy models and Alembic migration for tenants, users, memberships, vendors, invoice cases, and documents
+- [x] Tenant-scoped vendor create/list and case create/list/retrieve API endpoints
+- [x] Tenant ownership enforced in API queries and composite database foreign keys
+- [x] Database constraints and indexes for tenant slugs, case/vendor relationships, GSTIN duplicates, user email uniqueness, and document metadata
+- [x] Session dependency and commit/rollback boundaries for write operations
+- [x] PostgreSQL-backed CRUD, tenant isolation, duplicate, and invalid relationship tests
+
+### Acceptance criteria
+
+- [x] Migration succeeds from an empty PostgreSQL database
+- [x] CRUD tests pass
+- [x] Tenant ownership is enforced in application queries
+- [x] Invalid relationships and duplicate vendor records are handled safely
+
+**Files/components changed:** `packages/backend/src/finguard/models/`, `packages/backend/src/finguard/schemas/`, `packages/backend/src/finguard/api/case_management.py`, `packages/backend/src/finguard/database.py`, Alembic migration files, `tests/conftest.py`, `tests/test_case_management.py`, `.github/workflows/ci.yml`, `README.md`.  
+**Checks run:** `pytest -q` against local PostgreSQL — 7 passed; `ruff check packages/backend/src services/api tests packages/backend/migrations` — passed; `mypy packages/backend/src services/api` — passed; `alembic upgrade head` from an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; Python compilation, YAML parsing, and `git diff --check` — passed. Alembic verification database was removed after the check. One upstream AnyIO deprecation warning remains in the host pytest environment.  
+**Decisions:** Case and vendor routes use a tenant ID in the path and enforce tenant filters. Composite foreign keys also prevent cross-tenant vendor/case/document links. Vendor GSTIN values are trimmed by Pydantic and uppercased; structural GSTIN validation remains Milestone 7.  
+**Known limitations:** Authentication and membership authorization arrive in Milestone 4; tenant-scoped case/vendor routes are local-development only until then. Document records exist, but upload/storage APIs are Milestone 5.  
+**Next action:** User reviews Milestone 3 and approves or requests changes. Do not begin Milestone 4 before approval.
 
 ## Decisions and constraints
 
@@ -86,6 +112,13 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 - Added local Compose services, API startup and database readiness, initial migration setup, web starter, CI checks, tests, and developer documentation.
 - Verified the running Docker stack, PostgreSQL connectivity and migration, API/web endpoints, Ruff, mypy, frontend lint/type checks, and the API test suite.
 - Milestone 2 complete; waiting for user approval before Milestone 3.
+
+### Milestone 3 case management — 2026-12-18
+
+- Added tenant/user/membership/vendor/invoice-case/document data models and PostgreSQL migration.
+- Added tenant-scoped vendor and case APIs with duplicate/relationship conflict handling.
+- Verified fresh-database migration, migration/model parity, tenant isolation and CRUD behavior.
+- Milestone 3 complete; waiting for user approval before Milestone 4.
 
 ## Update instructions
 

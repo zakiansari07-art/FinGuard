@@ -20,6 +20,27 @@ FinGuard is a local-first accounts payable compliance and reconciliation copilot
 
 LocalStack exposes S3/SQS-compatible APIs at <http://localhost:4566>. The application does not create cloud resources. Stop the local stack with `docker compose down`; add `-v` only when you intend to remove local database data.
 
+## Case management API
+
+Create a local tenant record before using tenant-scoped case/vendor routes:
+
+```sh
+docker compose exec db psql -U finguard -d finguard -c "INSERT INTO tenants (id, name, slug) VALUES ('00000000-0000-4000-8000-000000000001', 'Demo Company', 'demo') ON CONFLICT (slug) DO NOTHING"
+```
+
+Create a vendor and case using the returned tenant ID:
+
+```sh
+curl -X POST http://localhost:8000/api/v1/tenants/00000000-0000-4000-8000-000000000001/vendors \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Example Supplier","gstin":"27ABCDE1234F1Z5"}'
+curl -X POST http://localhost:8000/api/v1/tenants/00000000-0000-4000-8000-000000000001/cases \
+  -H 'Content-Type: application/json' \
+  -d '{"vendor_id":"<vendor-id-from-first-response>"}'
+```
+
+Case/vendor routes are not authenticated until Milestone 4; use them only in the local development environment.
+
 ## Backend checks
 
 ```sh

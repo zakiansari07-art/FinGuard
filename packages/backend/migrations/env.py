@@ -2,6 +2,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
+from finguard.models import Base
 from sqlalchemy import engine_from_config, pool
 
 config = context.config
@@ -12,7 +13,7 @@ config.set_main_option(
     "sqlalchemy.url",
     os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url")),
 )
-target_metadata = None
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
