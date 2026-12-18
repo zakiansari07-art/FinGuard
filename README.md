@@ -50,7 +50,7 @@ curl -X POST http://localhost:8000/api/v1/tenants/00000000-0000-4000-8000-000000
 
 ## Document uploads
 
-Run migrations before using the API. Create an upload target with the case ID, then PUT the file bytes to the returned URL using the returned `Content-Type` header. Complete the upload to validate its size, content type, and file signature; the worker then records it as stored. Supported files are PDF, JPEG, and PNG up to 20 MiB. Download URLs are short-lived and private.
+Run migrations before using the API. Create an upload target with the case ID, then PUT the file bytes to the returned URL using the returned `Content-Type` header. Complete the upload to validate its size, content type, and file signature; the worker stores it, runs OCR, and saves normalized extraction data with field confidence. Supported files are PDF, JPEG, and PNG up to 20 MiB. Download URLs are short-lived and private.
 
 ```sh
 curl -X POST http://localhost:8000/api/v1/tenants/<tenant-id>/cases/<case-id>/documents \
@@ -61,6 +61,8 @@ curl -X POST http://localhost:8000/api/v1/tenants/<tenant-id>/documents/<documen
 ```
 
 Use the target's `upload_url` for the HTTP PUT, set its `required_headers`, then retrieve the document from `/api/v1/tenants/<tenant-id>/documents/<document-id>` to obtain a download URL. List case documents at `/api/v1/tenants/<tenant-id>/cases/<case-id>/documents`; delete with HTTP DELETE on the document URL. Admins and members can upload/delete; approvers have read-only access. Queue payloads contain tenant/document IDs and the opaque object key only. Repeated jobs are safe; after three failed receives, the worker marks the document failed from the DLQ.
+
+Read extraction runs at `/api/v1/tenants/<tenant-id>/documents/<document-id>/extractions`. Each run keeps provider OCR output immutable and exposes normalized fields, confidence, and any analyst corrections. Admins and members can correct a field through `/extractions/<run-id>/corrections/<field-name>` and retry a failed extraction through `/extractions/retry`; corrections are stored as separate history and do not overwrite OCR evidence. Local development uses the deterministic mock by default. Set `OCR_PROVIDER=mock` and choose `MOCK_TEXTRACT_FIXTURE=invoice`, `purchase_order`, `grn`, or `incomplete` to select a realistic fixture. Set `OCR_PROVIDER=textract` in an AWS environment to use asynchronous Amazon Textract; local LocalStack does not emulate Textract.
 
 Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_ENV=production`, `COGNITO_ISSUER_URL`, and `COGNITO_CLIENT_ID`; API users must be provisioned with their Cognito subject and tenant membership before they can access data.
 
@@ -75,4 +77,4 @@ mypy packages/backend/src
 pytest
 ```
 
-The current backend implements foundation, tenant case management, authentication/authorization, and document storage/jobs. OCR, extraction, validation, and frontend document workflows are later milestones.
+The backend implements foundation, tenant case management, authentication/authorization, document storage/jobs, and OCR/extraction. Deterministic validation and frontend document workflows are later milestones.

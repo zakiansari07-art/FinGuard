@@ -2,6 +2,7 @@
 
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -13,7 +14,9 @@ from sqlalchemy.orm import Session
 from finguard import storage
 from finguard.config import get_settings
 from finguard.database import SessionLocal
-from finguard.models import Document
+from finguard.models import Document, ExtractionRun
+from finguard.ocr.normalize import normalize_ocr
+from finguard.ocr.provider import OCRProvider, OCRProviderError, get_ocr_provider
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +25,10 @@ class DocumentJob(BaseModel):
     tenant_id: UUID
     document_id: UUID
     object_key: str
+    extraction_run_id: UUID | None = None
 
 
-def process_job(db: Session, job: DocumentJob) -> bool:
+def process_job(db: Session, job: DocumentJob, provider: OCRProvider | None = None) -> bool:
     document = db.scalar(
         select(Document).where(
             Document.id == job.document_id,
@@ -32,22 +36,102 @@ def process_job(db: Session, job: DocumentJob) -> bool:
             Document.object_key == job.object_key,
         )
     )
-    if document is None or document.status != "queued":
+    if document is None or document.status not in {"queued", "stored", "failed"}:
         return False
-    storage.head_document(job.object_key)
-    changed_id = db.scalar(
-        update(Document)
-        .where(
-            Document.id == job.document_id,
-            Document.tenant_id == job.tenant_id,
-            Document.object_key == job.object_key,
-            Document.status == "queued",
+    if document.status == "failed" and (
+        job.extraction_run_id is None or document.failure_code != "processing_failed"
+    ):
+        return False
+    if document.status in {"queued", "failed"}:
+        storage.head_document(job.object_key)
+        expected_status = document.status
+        changed_id = db.scalar(
+            update(Document)
+            .where(
+                Document.id == job.document_id,
+                Document.tenant_id == job.tenant_id,
+                Document.object_key == job.object_key,
+                Document.status == expected_status,
+            )
+            .values(status="stored", failure_code=None)
+            .returning(Document.id)
         )
-        .values(status="stored", failure_code=None)
-        .returning(Document.id)
-    )
+        db.commit()
+        if changed_id is None:
+            return False
+
+    current_provider = provider or get_ocr_provider()
+    run = _get_or_create_run(db, job, current_provider)
+    if run is None or run.status == "succeeded":
+        return False
+    if run.status == "queued":
+        run.status = "processing"
+        run.started_at = datetime.now(UTC)
+        run.failure_code = None
+        db.commit()
+    elif run.status == "processing" and run.started_at is None:
+        run.started_at = datetime.now(UTC)
+        db.commit()
+
+    try:
+        result = current_provider.detect_text(get_settings().s3_bucket, job.object_key, run.id)
+        normalized_data, field_confidence = normalize_ocr(result)
+    except Exception as exc:
+        run.status = "failed"
+        run.failure_code = (
+            exc.failure_code if isinstance(exc, OCRProviderError) else "ocr_provider_error"
+        )
+        run.completed_at = datetime.now(UTC)
+        db.commit()
+        raise
+
+    run.provider = result.provider
+    run.raw_ocr = result.raw_output
+    run.normalized_data = normalized_data
+    run.field_confidence = field_confidence
+    run.status = "succeeded"
+    run.failure_code = None
+    run.completed_at = datetime.now(UTC)
     db.commit()
-    return changed_id is not None
+    return True
+
+
+def _get_or_create_run(
+    db: Session, job: DocumentJob, provider: OCRProvider
+) -> ExtractionRun | None:
+    if job.extraction_run_id is not None:
+        run = db.scalar(
+            select(ExtractionRun).where(
+                ExtractionRun.id == job.extraction_run_id,
+                ExtractionRun.tenant_id == job.tenant_id,
+                ExtractionRun.document_id == job.document_id,
+            )
+        )
+        return run if run and run.status in {"queued", "processing"} else None
+
+    latest = db.scalar(
+        select(ExtractionRun)
+        .where(
+            ExtractionRun.tenant_id == job.tenant_id,
+            ExtractionRun.document_id == job.document_id,
+        )
+        .order_by(ExtractionRun.run_number.desc())
+        .limit(1)
+    )
+    if latest and latest.status in {"queued", "processing", "succeeded"}:
+        return latest
+    run_number = latest.run_number + 1 if latest else 1
+    run = ExtractionRun(
+        tenant_id=job.tenant_id,
+        document_id=job.document_id,
+        run_number=run_number,
+        provider=getattr(provider, "provider_name", "unknown"),
+        status="processing",
+        started_at=datetime.now(UTC),
+    )
+    db.add(run)
+    db.commit()
+    return run
 
 
 def _delete_message(client: Any, queue_url: str, receipt: str) -> None:
@@ -116,7 +200,7 @@ def run() -> None:
                 QueueUrl=queue_url,
                 MaxNumberOfMessages=5,
                 WaitTimeSeconds=10,
-                VisibilityTimeout=30,
+                VisibilityTimeout=300,
             )
             for message in response.get("Messages", []):
                 had_message = True

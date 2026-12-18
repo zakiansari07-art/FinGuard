@@ -34,6 +34,6 @@ DLQ_ARN=$(aws_cmd sqs get-queue-attributes --queue-url "$DLQ_URL" \
   --attribute-names QueueArn --query Attributes.QueueArn --output text)
 REDRIVE=$(printf '{"deadLetterTargetArn":"%s","maxReceiveCount":"3"}' "$DLQ_ARN")
 ESCAPED_REDRIVE=$(printf '%s' "$REDRIVE" | sed 's/"/\\"/g')
-ATTRIBUTES=$(printf '{"RedrivePolicy":"%s","VisibilityTimeout":"30","ReceiveMessageWaitTimeSeconds":"10"}' "$ESCAPED_REDRIVE")
-aws_cmd sqs create-queue --queue-name "$MAIN_QUEUE" \
-  --attributes "$ATTRIBUTES" >/dev/null
+ATTRIBUTES=$(printf '{"RedrivePolicy":"%s","VisibilityTimeout":"300","ReceiveMessageWaitTimeSeconds":"10"}' "$ESCAPED_REDRIVE")
+MAIN_QUEUE_URL=$(aws_cmd sqs create-queue --queue-name "$MAIN_QUEUE" --query QueueUrl --output text)
+aws_cmd sqs set-queue-attributes --queue-url "$MAIN_QUEUE_URL" --attributes "$ATTRIBUTES"

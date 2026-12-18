@@ -51,6 +51,10 @@ services:
       DOCUMENT_DLQ_URL: ${DOCUMENT_DLQ_URL:-http://localstack:4566/000000000000/finguard-document-jobs-dlq}
       UPLOAD_URL_TTL_SECONDS: ${UPLOAD_URL_TTL_SECONDS:-600}
       MAX_DOCUMENT_SIZE_BYTES: ${MAX_DOCUMENT_SIZE_BYTES:-20971520}
+      OCR_PROVIDER: ${OCR_PROVIDER:-mock}
+      MOCK_TEXTRACT_FIXTURE: ${MOCK_TEXTRACT_FIXTURE:-invoice}
+      TEXTRACT_POLL_INTERVAL_SECONDS: ${TEXTRACT_POLL_INTERVAL_SECONDS:-2}
+      TEXTRACT_TIMEOUT_SECONDS: ${TEXTRACT_TIMEOUT_SECONDS:-180}
     command: ["uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "8000:8000"
@@ -76,6 +80,10 @@ services:
       SQS_ENDPOINT_URL: ${SQS_ENDPOINT_URL:-http://localstack:4566}
       DOCUMENT_QUEUE_URL: ${DOCUMENT_QUEUE_URL:-http://localstack:4566/000000000000/finguard-document-jobs}
       DOCUMENT_DLQ_URL: ${DOCUMENT_DLQ_URL:-http://localstack:4566/000000000000/finguard-document-jobs-dlq}
+      OCR_PROVIDER: ${OCR_PROVIDER:-mock}
+      MOCK_TEXTRACT_FIXTURE: ${MOCK_TEXTRACT_FIXTURE:-invoice}
+      TEXTRACT_POLL_INTERVAL_SECONDS: ${TEXTRACT_POLL_INTERVAL_SECONDS:-2}
+      TEXTRACT_TIMEOUT_SECONDS: ${TEXTRACT_TIMEOUT_SECONDS:-180}
     command: ["python", "-m", "finguard.worker.main"]
     depends_on:
       db:

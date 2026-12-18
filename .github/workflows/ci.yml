@@ -42,6 +42,8 @@ jobs:
       DOCUMENT_DLQ_URL: http://localhost:4566/000000000000/finguard-document-jobs-dlq
       RUN_LOCALSTACK_INTEGRATION: "1"
       AWS_CLI: aws
+      OCR_PROVIDER: mock
+      MOCK_TEXTRACT_FIXTURE: invoice
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

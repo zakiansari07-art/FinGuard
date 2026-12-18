@@ -57,6 +57,7 @@ class InvoiceCase(Base):
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_documents_tenant_id"),
         ForeignKeyConstraint(
             ["tenant_id", "case_id"],
             ["invoice_cases.tenant_id", "invoice_cases.id"],
