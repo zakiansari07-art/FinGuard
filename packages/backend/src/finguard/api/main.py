@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from finguard.api.analysis import router as analysis_router
 from finguard.api.case_management import router as case_management_router
 from finguard.api.documents import router as documents_router
 from finguard.api.extractions import router as extractions_router
@@ -33,6 +34,7 @@ app.include_router(extractions_router)
 app.include_router(validations_router)
 app.include_router(reconciliation_router)
 app.include_router(privacy_router)
+app.include_router(analysis_router)
 
 
 @app.exception_handler(Exception)

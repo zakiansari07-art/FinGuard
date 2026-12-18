@@ -152,6 +152,7 @@ class GoodsReceiptLine(Base):
 class ReconciliationRun(Base):
     __tablename__ = "reconciliation_runs"
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_reconciliation_runs_tenant_id"),
         ForeignKeyConstraint(
             ["tenant_id", "document_id"],
             ["documents.tenant_id", "documents.id"],

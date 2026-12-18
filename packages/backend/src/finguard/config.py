@@ -28,6 +28,8 @@ class Settings(BaseModel):
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
     openai_api_key: str | None = None
+    llm_provider: str = "mock"
+    llm_model: str = "gpt-4o-mini"
 
     @field_validator("ocr_provider")
     @classmethod
@@ -41,6 +43,13 @@ class Settings(BaseModel):
     def validate_embedding_provider(cls, value: str) -> str:
         if value not in {"mock", "openai"}:
             raise ValueError("EMBEDDING_PROVIDER must be mock or openai")
+        return value
+
+    @field_validator("llm_provider")
+    @classmethod
+    def validate_llm_provider(cls, value: str) -> str:
+        if value not in {"mock", "openai"}:
+            raise ValueError("LLM_PROVIDER must be mock or openai")
         return value
 
     @field_validator("embedding_dimensions")
@@ -87,6 +96,8 @@ class Settings(BaseModel):
             embedding_model=os.getenv("EMBEDDING_MODEL", "text-embedding-3-small"),
             embedding_dimensions=int(os.getenv("EMBEDDING_DIMENSIONS", "1536")),
             openai_api_key=os.getenv("OPENAI_API_KEY") or None,
+            llm_provider=os.getenv("LLM_PROVIDER", "mock").lower(),
+            llm_model=os.getenv("LLM_MODEL", "gpt-4o-mini"),
         )
 
 

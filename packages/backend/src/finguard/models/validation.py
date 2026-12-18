@@ -78,6 +78,7 @@ class ValidationRun(Base):
             ["validation_policies.tenant_id", "validation_policies.id"],
             name="fk_validation_runs_tenant_policy",
         ),
+        UniqueConstraint("tenant_id", "id", name="uq_validation_runs_tenant_id"),
         CheckConstraint(
             "status IN ('passed', 'review', 'failed', 'not_applicable')",
             name="ck_validation_runs_status",

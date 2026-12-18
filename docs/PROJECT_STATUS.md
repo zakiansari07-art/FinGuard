@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 9 — PII protection and policy RAG (complete)
+**Current milestone:** 10 — LangGraph workflow and report generation (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -21,7 +21,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 7 | Deterministic validation | Complete |
 | 8 | PO and GRN reconciliation | Complete |
 | 9 | PII protection and policy RAG | Complete |
-| 10 | LangGraph workflow and report generation | Not started |
+| 10 | LangGraph workflow and report generation | Complete |
 | 11 | Human approval and audit | Not started |
 | 12 | Frontend integration | Not started |
 | 13 | Testing and hardening | Not started |
@@ -246,11 +246,11 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** OCR does not extract invoice item tables yet; no automatic mapping from source PO/GRN document OCR into these records exists. The initial model allows one linked PO per invoice; multi-PO matching is future scope. No ERP integrations are included.
 
-**Next action:** Milestone 8 approved; Milestone 9 in progress.
+**Next action:** Milestone 9 approved; completed Milestone 10.
 
 ## Completed milestone: 9 — PII protection and policy RAG
 
-**Status:** Complete; awaiting approval to begin Milestone 10.
+**Status:** Complete; Milestone 10 is complete.
 
 ### Deliverables
 
@@ -279,7 +279,39 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** Regex-only recognizers do not provide general NER for arbitrary personal names or location/address prose, and Presidio cannot guarantee complete PII removal. Invoice/PO identifiers and financial values are preserved when the worker extracts them; extraction gaps may limit preservation. OpenAI embedding calls were not tested because no key was configured. The LLM workflow does not consume these artifacts until Milestone 10.
 
-**Next action:** User reviews Milestone 9 and approves or requests changes before Milestone 10.
+**Next action:** Milestone 10 completed; awaiting approval to begin Milestone 11.
+
+## Completed milestone: 10 — LangGraph workflow and report generation
+
+**Status:** Complete; awaiting approval to begin Milestone 11.
+
+### Deliverables
+
+- [x] Typed LangGraph workflow to retrieve approved policies, generate a structured report and verify evidence
+- [x] Analysis API reads the latest successful extraction, validation and reconciliation runs plus separately redacted OCR content
+- [x] Configurable mock/OpenAI report generators; OpenAI uses schema-constrained structured output and exposes no tools
+- [x] Tenant-authorized analysis history and persisted provider, model, prompt version, source-run IDs, policy references, status and safe failure code
+- [x] Prompt-injection boundaries for document/OCR excerpts, approved policy text and user notes; notes are redacted before inclusion
+- [x] Finding IDs must match deterministic findings; summary and policy citations must use supplied evidence IDs; invalid output fails without a report
+- [x] No approval, payment, bank-detail, permission, SQL or code execution capability is exposed
+
+### Acceptance criteria
+
+- [x] Deterministic validation and reconciliation findings remain the source of truth
+- [x] Structured report output is validated and evidence-linked at finding and summary level
+- [x] Only approved, currently effective, tenant-scoped policies are retrieved as supporting evidence
+- [x] Malicious instructions in documents, OCR, policies and notes are treated as untrusted data
+- [x] Provider, retrieval, workflow and evidence-verification failures persist as failed runs with no successful report
+
+**Files/components changed:** `.env.example`, `README.md`, `docker-compose.yml`, `pyproject.toml`, migration `packages/backend/migrations/versions/0009_langgraph_reporting.py`, `packages/backend/src/finguard/api/analysis.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/config.py`, `packages/backend/src/finguard/models/analysis.py`, `packages/backend/src/finguard/models/__init__.py`, `packages/backend/src/finguard/models/procurement.py`, `packages/backend/src/finguard/models/validation.py`, `packages/backend/src/finguard/schemas/analysis.py`, `packages/backend/src/finguard/workflow/graph.py`, `packages/backend/src/finguard/workflow/reporting.py`, `packages/backend/src/finguard/workflow/retrieval.py`, and `tests/test_analysis_api.py`.
+
+**Checks run:** Full backend suite in the local API container — `62 passed, 1 skipped`; Ruff lint — passed; Ruff format check for changed Python files — passed; mypy — no issues in 47 source files; `alembic upgrade head` against an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; `docker compose config --quiet` — passed. The temporary migration database was dropped after verification. The skip is the existing optional LocalStack integration test.
+
+**Decisions:** Workflow is a three-node LangGraph pipeline with no exposed tools. It loads deterministic source runs in the tenant API, retrieves policy evidence inside the workflow, and verifies exact finding coverage plus supported summary/policy references before returning a report. Mock provider is the local default. OpenAI structured outputs use the configured model and a bounded client timeout/retry; live OpenAI calls were not exercised.
+
+**Known limitations:** Analysis currently runs synchronously in the API request after persisting a processing row; a later background-job design may be needed for slow workflows. Presidio and prompt instructions reduce risk but cannot guarantee complete PII removal or prevent all prompt injection. LLM-generated prose remains advisory and requires human review; approval is Milestone 11.
+
+**Next action:** Await user approval before starting Milestone 11.
 
 ## Decisions and constraints
 
