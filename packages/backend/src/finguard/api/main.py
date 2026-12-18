@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from finguard.api.case_management import router as case_management_router
+from finguard.api.documents import router as documents_router
 from finguard.config import get_settings
 from finguard.database import check_database, dispose_database
 from finguard.logging import configure_logging
@@ -23,6 +24,7 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="FinGuard API", version="0.1.0", lifespan=lifespan)
 app.include_router(case_management_router)
+app.include_router(documents_router)
 
 
 @app.exception_handler(Exception)

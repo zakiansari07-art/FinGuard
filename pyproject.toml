@@ -9,6 +9,7 @@ description = "Accounts payable compliance and reconciliation copilot"
 requires-python = ">=3.12"
 dependencies = [
   "alembic>=1.13,<2",
+  "boto3>=1.35,<2",
   "fastapi>=0.115,<1",
   "PyJWT[crypto]>=2.10,<3",
   "psycopg[binary]>=3.2,<4",

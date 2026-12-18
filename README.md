@@ -18,7 +18,7 @@ FinGuard is a local-first accounts payable compliance and reconciliation copilot
    docker compose exec api alembic upgrade head
    ```
 
-LocalStack exposes S3/SQS-compatible APIs at <http://localhost:4566>. The application does not create cloud resources. Stop the local stack with `docker compose down`; add `-v` only when you intend to remove local database data.
+LocalStack exposes S3/SQS-compatible APIs at <http://localhost:4566>. Its startup script creates a private bucket and a document queue with a three-receive dead-letter policy. The API and worker use the same Boto3 code against LocalStack or AWS by changing endpoint configuration. No cloud resources are created. Stop the local stack with `docker compose down`; add `-v` only when you intend to remove local database data.
 
 ## Case management API
 
@@ -48,6 +48,20 @@ curl -X POST http://localhost:8000/api/v1/tenants/00000000-0000-4000-8000-000000
   -d '{"vendor_id":"<vendor-id-from-first-response>"}'
 ```
 
+## Document uploads
+
+Run migrations before using the API. Create an upload target with the case ID, then PUT the file bytes to the returned URL using the returned `Content-Type` header. Complete the upload to validate its size, content type, and file signature; the worker then records it as stored. Supported files are PDF, JPEG, and PNG up to 20 MiB. Download URLs are short-lived and private.
+
+```sh
+curl -X POST http://localhost:8000/api/v1/tenants/<tenant-id>/cases/<case-id>/documents \
+  -H 'Authorization: Bearer local:<user-id>' -H 'Content-Type: application/json' \
+  -d '{"filename":"invoice.pdf","media_type":"application/pdf","byte_size":1234}'
+curl -X POST http://localhost:8000/api/v1/tenants/<tenant-id>/documents/<document-id>/complete \
+  -H 'Authorization: Bearer local:<user-id>'
+```
+
+Use the target's `upload_url` for the HTTP PUT, set its `required_headers`, then retrieve the document from `/api/v1/tenants/<tenant-id>/documents/<document-id>` to obtain a download URL. List case documents at `/api/v1/tenants/<tenant-id>/cases/<case-id>/documents`; delete with HTTP DELETE on the document URL. Admins and members can upload/delete; approvers have read-only access. Queue payloads contain tenant/document IDs and the opaque object key only. Repeated jobs are safe; after three failed receives, the worker marks the document failed from the DLQ.
+
 Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_ENV=production`, `COGNITO_ISSUER_URL`, and `COGNITO_CLIENT_ID`; API users must be provisioned with their Cognito subject and tenant membership before they can access data.
 
 ## Backend checks
@@ -61,4 +75,4 @@ mypy packages/backend/src
 pytest
 ```
 
-This milestone establishes the foundation only. Business models, API features, queue processing, and frontend workflows are added in later milestones.
+The current backend implements foundation, tenant case management, authentication/authorization, and document storage/jobs. OCR, extraction, validation, and frontend document workflows are later milestones.

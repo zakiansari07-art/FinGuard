@@ -21,8 +21,27 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      localstack:
+        image: localstack/localstack:3
+        env:
+          SERVICES: s3,sqs
+          AWS_DEFAULT_REGION: ap-south-1
+        ports:
+          - 4566:4566
     env:
       DATABASE_URL: postgresql+psycopg://finguard:finguard@localhost:5432/finguard
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: ap-south-1
+      LOCALSTACK_ENDPOINT_URL: http://localhost:4566
+      S3_BUCKET: finguard-documents
+      S3_ENDPOINT_URL: http://localhost:4566
+      S3_PRESIGN_ENDPOINT_URL: http://localhost:4566
+      SQS_ENDPOINT_URL: http://localhost:4566
+      DOCUMENT_QUEUE_URL: http://localhost:4566/000000000000/finguard-document-jobs
+      DOCUMENT_DLQ_URL: http://localhost:4566/000000000000/finguard-document-jobs-dlq
+      RUN_LOCALSTACK_INTEGRATION: "1"
+      AWS_CLI: aws
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,6 +49,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: python -m pip install -e '.[dev]'
+      - run: |
+          for attempt in $(seq 1 30); do
+            curl -fsS http://localhost:4566/_localstack/health >/dev/null && break
+            sleep 2
+          done
+          bash infra/localstack/init/10-finguard.sh
       - run: alembic upgrade head
       - run: ruff check .
       - run: mypy packages/backend/src services/api
