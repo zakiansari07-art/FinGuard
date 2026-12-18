@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
 **Overall status:** Awaiting approval to continue  
-**Current milestone:** 4 — Authentication and authorization (complete)
+**Current milestone:** 6 — OCR and information extraction (complete)
 **Last updated:** 2026-12-18
 
 ## Project objective
@@ -16,8 +16,8 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 2 | Project foundation | Complete |
 | 3 | Database and case management | Complete |
 | 4 | Authentication and authorization | Complete |
-| 5 | Document management and background jobs | Not started |
-| 6 | OCR and information extraction | Not started |
+| 5 | Document management and background jobs | Complete |
+| 6 | OCR and information extraction | Complete |
 | 7 | Deterministic validation | Not started |
 | 8 | PO and GRN reconciliation | Not started |
 | 9 | PII protection and policy RAG | Not started |
@@ -89,7 +89,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 ## Completed milestone: 4 — Authentication and authorization
 
-**Status:** Complete; awaiting approval to begin Milestone 5.
+**Status:** Complete; user approved Milestone 5 on 2026-12-18.
 
 ### Deliverables
 
@@ -115,7 +115,73 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 **Known limitations:** User identity and tenant membership provisioning is currently an administrative database operation. Offline JWT verification does not detect token revocation before expiry; use short-lived access tokens. No real Cognito user pool or AWS resource was provisioned or tested.
 
-**Next action:** User reviews Milestone 4 and approves or requests changes. Do not begin Milestone 5 before approval.
+**Next action:** Milestone 4 approved; Milestone 5 completed.
+
+## Completed milestone: 5 — Document management and background jobs
+
+**Status:** Complete; user approved Milestone 6 on 2026-12-18.
+
+### Deliverables
+
+- [x] Boto3 S3 adapter with private object keys, short-lived presigned PUT/GET URLs, internal and externally reachable LocalStack endpoints, and configurable AWS endpoints
+- [x] Upload metadata validation for PDF, JPEG, and PNG; safe filenames; 20 MiB default limit; uploaded object size, content type, and signature verification
+- [x] Tenant-scoped document create, completion, list, retrieve, and delete endpoints with admin/member write access and approver read access
+- [x] Document processing SQS adapter; messages carry tenant/document IDs and opaque object keys only
+- [x] Worker with conditional status transition for duplicate safety, SQS retries, and DLQ status handling
+- [x] Migration `0004_document_jobs` and document statuses: pending upload, uploaded, queued, stored, failed, and deleted
+- [x] LocalStack private bucket, CORS configuration, document queue with three-receive redrive policy, Compose worker service, and CI LocalStack service
+- [x] LocalStack document lifecycle integration test and unit tests for validation, authorization, worker idempotency, and DLQ handling
+
+### Acceptance criteria
+
+- [x] Documents upload through a presigned S3 URL, can be retrieved through a short-lived download URL, and can be deleted
+- [x] LocalStack and AWS use the same Boto3 adapter code with endpoint/configuration changes
+- [x] Queue messages contain identifiers and object keys, not document contents
+- [x] Duplicate processing does not transition a stored document again
+- [x] Unsupported, oversized, unsafe-name, and signature-mismatched uploads are rejected
+
+**Files/components changed:** `.env.example`, `.github/workflows/ci.yml`, `README.md`, `docker-compose.yml`, `pyproject.toml`, `services/worker/README.md`, `infra/localstack/init/10-finguard.sh`, `packages/backend/migrations/versions/0004_document_jobs.py`, `packages/backend/src/finguard/api/documents.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/config.py`, `packages/backend/src/finguard/models/case_management.py`, `packages/backend/src/finguard/queue.py`, `packages/backend/src/finguard/schemas/documents.py`, `packages/backend/src/finguard/storage.py`, `packages/backend/src/finguard/worker/main.py`, `tests/test_documents.py`, `tests/test_localstack_documents.py`, and `tests/test_worker.py`.
+
+**Checks run:** Backend suite inside the local API container with LocalStack integration enabled — `25 passed`; Ruff format check and lint — passed; mypy — no issues in 23 source files; `docker compose config --quiet` — passed; `alembic upgrade head` from an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; `git diff --check` — passed; local PostgreSQL, LocalStack, API, web, and worker containers were running. The test client emitted one upstream Starlette/httpx deprecation warning.
+
+**Decisions:** LocalStack uses `S3_ENDPOINT_URL=http://localstack:4566` for service-to-service calls and a separate presign endpoint (`http://localhost:4566` in Compose) so signed URLs can be used by a host browser. Production can omit endpoint URLs and use Boto3’s AWS endpoint resolution. The worker currently verifies that uploaded objects exist and marks them stored; document OCR and content processing remain in Milestone 6.
+
+**Known limitations:** No live AWS resources or Cognito deployment were provisioned or tested. The worker does not inspect or transform document contents in this milestone. The local integration test uses synthetic PDF bytes. The host Python installation lacks the project dependencies, so tests and quality checks were run in the Docker API container.
+
+**Next action:** Milestone 5 approved; Milestone 6 completed.
+
+## Completed milestone: 6 — OCR and information extraction
+
+**Status:** Complete; awaiting approval to begin Milestone 7.
+
+### Deliverables
+
+- [x] Typed OCR provider protocol with realistic invoice, PO, GRN, incomplete, and failure fixtures
+- [x] Optional asynchronous Amazon Textract text detection adapter with bounded polling, pagination, and extraction-run idempotency token
+- [x] Normalized fields for document type/number/date, vendor name/GSTIN, PO reference, INR currency, subtotal, tax, and total
+- [x] Per-field OCR confidence; missing and uncertain values remain `null`
+- [x] Tenant-scoped extraction run status, immutable raw OCR payload, normalized output, confidence, and failure code persistence
+- [x] Analyst correction API with append-only correction history and an effective-value view that preserves raw OCR and original normalized data
+- [x] Failed extraction retry API creating a new run; worker resumes incomplete runs and ignores completed duplicate jobs
+- [x] Compose/CI provider configuration; SQS visibility timeout aligned with bounded Textract polling
+
+### Acceptance criteria
+
+- [x] Synthetic sample OCR fixtures produce normalized invoice, PO, and GRN results
+- [x] Missing fields and field confidence are explicitly represented
+- [x] OCR errors persist as visible failed extraction runs and can be retried; Textract calls use a stable run token
+- [x] Analysts can correct extracted fields without changing raw OCR output or original normalized values
+- [x] Tests cover successful, incomplete, failed, paginated Textract, correction, retry, tenant authorization, and duplicate processing paths
+
+**Files/components changed:** `.env.example`, `.github/workflows/ci.yml`, `README.md`, `docker-compose.yml`, `docs/PROJECT_STATUS.md`, `infra/localstack/init/10-finguard.sh`, `services/worker/README.md`, migration `packages/backend/migrations/versions/0005_ocr_extraction.py`, `packages/backend/src/finguard/api/extractions.py`, `packages/backend/src/finguard/api/main.py`, `packages/backend/src/finguard/config.py`, `packages/backend/src/finguard/models/__init__.py`, `packages/backend/src/finguard/models/case_management.py`, `packages/backend/src/finguard/models/extraction.py`, `packages/backend/src/finguard/ocr/`, `packages/backend/src/finguard/queue.py`, `packages/backend/src/finguard/schemas/extractions.py`, `packages/backend/src/finguard/worker/main.py`, `tests/test_extractions.py`, `tests/test_ocr.py`, and `tests/test_worker.py`.
+
+**Checks run:** Backend and LocalStack suite — `37 passed`; Ruff format and lint — passed; mypy — no issues in 29 source files; full Alembic migration chain from an empty temporary PostgreSQL database — passed; `alembic check` — no model/migration differences; `docker compose config --quiet` — passed; rebuilt API `/ready` and `/api/v1` endpoints — passed; rebuilt worker started and polled LocalStack successfully; LocalStack queue reports 300-second visibility and redrive after three receives; `git diff --check` — passed. The existing local database was aligned to the finalized correction-order column after an early verification apply, then passed `alembic check`. The test client emitted one upstream Starlette/httpx deprecation warning. The temporary verification database was removed.
+
+**Decisions:** The mock adapter returns selected, deterministic Textract-shaped fixtures; it does not claim to OCR uploaded bytes. Real Textract uses asynchronous S3-based text detection and polls paginated results. Extraction normalization stores monetary values as decimal strings and leaves GSTIN structural validation to Milestone 7. Corrections are separate rows ordered by a database identity column, preserving the original OCR response and normalized values.
+
+**Known limitations:** Real AWS Textract permissions and document processing were not exercised. The mock provider does not analyze the uploaded file contents. OCR output is not sent to an LLM in this milestone; PII redaction remains in Milestone 9. The analyst correction interface is API-only; frontend review is Milestone 12.
+
+**Next action:** User reviews Milestone 6 and approves or requests changes. Do not begin Milestone 7 before approval.
 
 ## Decisions and constraints
 
@@ -154,7 +220,20 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 
 - Added local-only development credentials and Cognito access-token verification with database-backed tenant roles.
 - Protected vendor/case routes and verified authentication, authorization, cross-tenant rejection and JWT validation.
-- Milestone 4 complete; waiting for user approval before Milestone 5.
+- Milestone 4 complete; user approved Milestone 5.
+
+### Milestone 5 document management — 2026-12-18
+
+- Added private S3 upload/download/delete flows with upload validation and tenant authorization.
+- Added SQS job enqueueing, worker status processing, retry/DLQ behavior, and LocalStack/CI setup.
+- Verified the document lifecycle against LocalStack, worker idempotency/DLQ handling, the complete backend suite, static checks, and a fresh migration chain.
+- Milestone 5 complete; waiting for user approval before Milestone 6.
+
+### Milestone 6 OCR and extraction — 2026-12-18
+
+- Added mock and Amazon Textract OCR providers, structured extraction normalization, confidence values, run persistence, correction history, and retry support.
+- Verified the complete backend/LocalStack suite, a fresh migration chain, static checks, and the rebuilt local API/worker configuration.
+- Milestone 6 complete; waiting for user approval before Milestone 7.
 
 ## Update instructions
 
