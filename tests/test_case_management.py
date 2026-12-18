@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from finguard.models import Document, InvoiceCase, Tenant
+from finguard.models import Document, InvoiceCase, Membership, Tenant, User
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,7 +35,7 @@ def test_vendor_and_case_crud_is_tenant_scoped(
     db_session.add(other_tenant)
     db_session.flush()
     hidden_case = client.get(f"/api/v1/tenants/{other_tenant.id}/cases/{case['id']}")
-    assert hidden_case.status_code == 404
+    assert hidden_case.status_code == 403
 
 
 def test_duplicate_vendor_gstin_returns_conflict(client: TestClient, tenant: Tenant) -> None:
@@ -46,10 +46,12 @@ def test_duplicate_vendor_gstin_returns_conflict(client: TestClient, tenant: Ten
 
 
 def test_vendor_from_another_tenant_cannot_be_attached(
-    client: TestClient, db_session: Session, tenant: Tenant
+    client: TestClient, db_session: Session, tenant: Tenant, user: User
 ) -> None:
     other_tenant = Tenant(name="Other company", slug=f"other-{uuid4()}")
     db_session.add(other_tenant)
+    db_session.flush()
+    db_session.add(Membership(tenant_id=other_tenant.id, user_id=user.id, role="member"))
     db_session.flush()
     vendor = client.post(
         f"/api/v1/tenants/{other_tenant.id}/vendors", json={"name": "Private Supplier"}
