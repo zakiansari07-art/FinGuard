@@ -1,0 +1,13 @@
+project_name                     = "finguard"
+environment                      = "demo"
+aws_region                       = "ap-south-1"
+availability_zone_count           = 2
+deploy_services                  = false
+container_image_tag              = "m14-demo"
+force_destroy_document_bucket    = false
+database_instance_class          = "db.t4g.micro"
+database_multi_az                = false
+database_deletion_protection     = false
+skip_final_snapshot_on_destroy   = true
+llm_provider                     = "mock"
+embedding_provider               = "mock"

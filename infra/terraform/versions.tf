@@ -24,10 +24,10 @@ data "aws_availability_zones" "available" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  name             = "${var.project_name}-${var.environment}"
+  name               = "${var.project_name}-${var.environment}"
   availability_zones = slice(data.aws_availability_zones.available.names, 0, var.availability_zone_count)
-  bucket_name      = var.document_bucket_name != "" ? var.document_bucket_name : "${local.name}-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
-  api_dns_name     = "api.${local.name}.internal"
+  bucket_name        = var.document_bucket_name != "" ? var.document_bucket_name : "${local.name}-${data.aws_caller_identity.current.account_id}-${var.aws_region}"
+  api_dns_name       = "api.${local.name}.internal"
   common_tags = merge(
     {
       Application = "FinGuard"

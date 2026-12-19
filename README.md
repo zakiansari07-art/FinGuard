@@ -1,6 +1,29 @@
-# FinGuard
+# FinGuard — AI Accounts Payable Compliance Platform
 
-FinGuard is a local-first accounts payable compliance and reconciliation copilot for Indian SMEs. See [the architecture](docs/ARCHITECTURE.md) and [the project status](docs/PROJECT_STATUS.md).
+FinGuard is a production-minded accounts payable compliance and reconciliation platform for Indian SMEs. It combines deterministic GST and invoice checks, PO/GRN matching, PII-aware AI explanations, tenant-scoped policy retrieval, and mandatory human approval with an auditable decision trail. It is built as a deployable cloud architecture and can also be exercised end to end using Docker Compose and LocalStack. No live AWS deployment is maintained by this project.
+
+The supported local workflow covers tenant-scoped invoice cases, private document upload, OCR extraction, analyst corrections, deterministic validation, PO/GRN reconciliation, policy-backed analysis, separate human approval, and audit history. Local defaults use mock OCR, embeddings, and analysis; mock OCR uses a fixed fixture rather than reading the uploaded PDF. OpenAI embeddings and analysis are optional. AWS deployment is optional and documented in [infra/terraform/README.md](infra/terraform/README.md); Terraform creates no resources unless an operator runs apply.
+
+## Product demo
+
+<!-- Replace the placeholder below with a short, synthetic-data-only workflow recording. -->
+![FinGuard product demo GIF placeholder](docs/assets/finguard-demo-placeholder.svg)
+
+The GIF will demonstrate upload, extraction review, discrepancy checks, evidence-linked analysis, and the separate human decision.
+
+## AWS deployment
+
+An optional Terraform configuration describes the AWS deployment: VPC subnets and routing, ALB, ECS Fargate, ECR, RDS PostgreSQL, private S3, SQS with a dead-letter queue, Cognito, KMS, Secrets Manager, IAM, and CloudWatch. ECS services default to disabled, and Terraform does not create resources until an operator explicitly reviews and applies a plan. No AWS resources have been provisioned or live-tested for this repository.
+
+For a disposable evaluation environment:
+
+1. Review [the Terraform deployment guide](infra/terraform/README.md), requirements, costs, secret handling, and teardown steps.
+2. Configure an AWS CLI profile for a disposable account and copy `infra/terraform/demo.tfvars.example` to an ignored local `.auto.tfvars` file.
+3. From `infra/terraform`, run `terraform init`, `terraform fmt -check -recursive`, and `terraform validate` to prepare and verify the configuration. These commands do not deploy infrastructure.
+4. Only if you explicitly choose to deploy, review `terraform plan` and its costs before applying. Build and push the web/backend images to the created ECR repositories, then enable services with an issued regional ACM certificate as described in the guide.
+5. Follow the documented teardown procedure after evaluation and verify that resources and billable artifacts are removed.
+
+The included defaults are for evaluation, not a production capacity or security sign-off. Production use requires account-specific review, a remote encrypted Terraform state backend, least-privilege application database credentials, operational monitoring, and live AWS validation.
 
 ## Start locally
 

@@ -61,7 +61,7 @@ resource "aws_service_discovery_service" "api" {
     }
     routing_policy = "MULTIVALUE"
   }
-  health_check_custom_config { failure_threshold = 1 }
+  health_check_custom_config {}
 }
 
 resource "aws_cloudwatch_log_group" "web" {
@@ -111,7 +111,7 @@ resource "aws_iam_role_policy" "execution_secrets" {
       Effect   = "Allow"
       Action   = ["secretsmanager:GetSecretValue"]
       Resource = [aws_db_instance.main.master_user_secret[0].secret_arn, aws_secretsmanager_secret.openai.arn]
-    }, {
+      }, {
       Effect   = "Allow"
       Action   = ["kms:Decrypt"]
       Resource = [aws_kms_key.application.arn]
@@ -133,11 +133,11 @@ resource "aws_iam_role_policy" "api_task" {
       Effect   = "Allow"
       Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
       Resource = "${aws_s3_bucket.documents.arn}/*"
-    }, {
+      }, {
       Effect   = "Allow"
       Action   = ["sqs:SendMessage", "sqs:GetQueueAttributes"]
       Resource = aws_sqs_queue.documents.arn
-    }, {
+      }, {
       Effect   = "Allow"
       Action   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
       Resource = aws_kms_key.application.arn
@@ -159,7 +159,7 @@ resource "aws_iam_role_policy" "worker_task" {
       Effect   = "Allow"
       Action   = ["s3:GetObject", "s3:DeleteObject"]
       Resource = "${aws_s3_bucket.documents.arn}/*"
-    }, {
+      }, {
       Effect = "Allow"
       Action = [
         "sqs:ReceiveMessage",
@@ -168,15 +168,15 @@ resource "aws_iam_role_policy" "worker_task" {
         "sqs:GetQueueAttributes"
       ]
       Resource = aws_sqs_queue.documents.arn
-    }, {
-      Effect = "Allow"
-      Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
+      }, {
+      Effect   = "Allow"
+      Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"]
       Resource = aws_sqs_queue.dead_letter.arn
-    }, {
+      }, {
       Effect   = "Allow"
       Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection"]
       Resource = "*"
-    }, {
+      }, {
       Effect   = "Allow"
       Action   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
       Resource = aws_kms_key.application.arn
@@ -301,12 +301,12 @@ resource "aws_ecs_task_definition" "worker" {
   }
 
   container_definitions = jsonencode([{
-    name         = "worker"
-    image        = "${aws_ecr_repository.backend.repository_url}:${var.container_image_tag}"
-    essential    = true
-    command      = ["python", "-m", "finguard.worker.main"]
-    environment  = local.backend_environment
-    secrets      = local.database_secrets
+    name        = "worker"
+    image       = "${aws_ecr_repository.backend.repository_url}:${var.container_image_tag}"
+    essential   = true
+    command     = ["python", "-m", "finguard.worker.main"]
+    environment = local.backend_environment
+    secrets     = local.database_secrets
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -381,14 +381,14 @@ resource "aws_lb_listener" "http_to_https" {
 }
 
 resource "aws_ecs_service" "web" {
-  count                  = var.deploy_services ? 1 : 0
-  name                   = "${local.name}-web"
-  cluster                = aws_ecs_cluster.main.id
-  task_definition        = aws_ecs_task_definition.web.arn
-  desired_count          = 1
-  launch_type            = "FARGATE"
-  platform_version       = "LATEST"
-  enable_execute_command = false
+  count                             = var.deploy_services ? 1 : 0
+  name                              = "${local.name}-web"
+  cluster                           = aws_ecs_cluster.main.id
+  task_definition                   = aws_ecs_task_definition.web.arn
+  desired_count                     = 1
+  launch_type                       = "FARGATE"
+  platform_version                  = "LATEST"
+  enable_execute_command            = false
   health_check_grace_period_seconds = 120
 
   deployment_circuit_breaker {

@@ -1,8 +1,8 @@
 resource "aws_cognito_user_pool" "main" {
   name                     = "${local.name}-users"
-  username_attributes     = ["email"]
+  username_attributes      = ["email"]
   auto_verified_attributes = ["email"]
-  deletion_protection     = "INACTIVE"
+  deletion_protection      = "INACTIVE"
 
   password_policy {
     minimum_length                   = 12
@@ -31,19 +31,19 @@ resource "aws_cognito_user_pool" "main" {
 }
 
 resource "aws_cognito_user_pool_client" "web" {
-  name                                 = "${local.name}-web"
-  user_pool_id                         = aws_cognito_user_pool.main.id
-  generate_secret                      = false
-  prevent_user_existence_errors        = "ENABLED"
-  enable_token_revocation              = true
-  refresh_token_validity               = 30
-  access_token_validity                = 60
-  id_token_validity                    = 60
+  name                          = "${local.name}-web"
+  user_pool_id                  = aws_cognito_user_pool.main.id
+  generate_secret               = false
+  prevent_user_existence_errors = "ENABLED"
+  enable_token_revocation       = true
+  refresh_token_validity        = 30
+  access_token_validity         = 60
+  id_token_validity             = 60
   token_validity_units {
     refresh_token = "days"
     access_token  = "minutes"
     id_token      = "minutes"
   }
-  explicit_auth_flows = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
+  explicit_auth_flows          = ["ALLOW_USER_SRP_AUTH", "ALLOW_REFRESH_TOKEN_AUTH"]
   supported_identity_providers = ["COGNITO"]
 }

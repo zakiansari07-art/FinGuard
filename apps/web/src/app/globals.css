@@ -380,3 +380,62 @@ tbody tr:hover { background: #fbfcfb; }
   .case-picker { max-width: 130px; }
   .workflow-stages { margin-right: -2px; margin-left: -2px; }
 }
+
+/* Portfolio review: make dense invoice evidence comfortable at desktop scale. */
+.page-content { width: min(1760px, 100%); padding-right: clamp(22px, 3vw, 52px); padding-left: clamp(22px, 3vw, 52px); }
+.review-workspace { padding: clamp(16px, 1.5vw, 26px); }
+.review-grid { grid-template-columns: minmax(0, 2fr) minmax(260px, .72fr); gap: 18px; }
+.field-grid .field { font-size: 12px; }
+.field-grid .field input { min-height: 40px; padding: 9px 11px; font-size: 13px; }
+.field small, .inline-note, .finding-copy small, .finding-copy details, .snapshot { font-size: 11px; }
+.section-kicker { font-size: 10px; }
+.review-document-title p, .back-link, .stage, .finding-copy p { font-size: 12px; }
+.stage-number { width: 25px; height: 25px; font-size: 11px; }
+.meta-list, .finding-copy strong { font-size: 12px; }
+.meta-list dt { color: #66756c; }
+.meta-list dd { color: #34473c; }
+.line-row { grid-template-columns: 28px minmax(140px, 2fr) repeat(3, minmax(92px, .8fr)); gap: 9px; }
+.line-row input { min-height: 40px; padding: 8px 10px; font-size: 12px; }
+.control-row strong, .invoice-cell strong, .invoice-name strong { font-size: 12px; }
+.control-row small, .control-foot, .invoice-cell small, .invoice-name small { font-size: 10px; }
+
+@media (max-width: 1100px) {
+  .review-grid { grid-template-columns: minmax(0, 1.6fr) minmax(230px, .8fr); }
+}
+@media (max-width: 760px) {
+  .review-grid { grid-template-columns: 1fr; }
+  .field-grid .field input, .line-row input { font-size: 14px; }
+}
+@media (max-width: 520px) {
+  .line-row { grid-template-columns: 22px minmax(100px, 1.5fr) repeat(3, minmax(62px, .8fr)); gap: 5px; }
+}
+
+/* Improve contrast and legibility for long invoice-review sessions. */
+:root { --muted: #56665d; }
+.page-heading p, .panel-heading p, .section-heading p,
+.metric-label, .metric-card small, .control-row small, .control-foot,
+.invoice-cell small, .invoice-name small, .date-cell, .upload-heading small,
+.action-bar small, .line-editor-heading small, .review-document-title p,
+.field small, .inline-note, .back-link, .stage, .finding-copy small,
+.finding-copy details, .snapshot, .synthetic-link, .page-footer,
+.meta-list dt, .stack-indicator, .account-copy small {
+  color: #5f7066;
+}
+.metric-label, .metric-card small, .control-row strong, .invoice-cell strong,
+.invoice-name strong, th, .date-cell, .upload-heading small, .action-bar small,
+.line-editor-heading small, .review-document-title p, .field, .field small,
+.inline-note, .back-link, .stage, .finding-copy p, .finding-copy small,
+.finding-copy details, .snapshot, .meta-list, .page-footer, .nav-item,
+.tenant-chip, .breadcrumbs, .stack-indicator {
+  font-size: max(12px, 1em);
+}
+.workspace-label, .eyebrow, .section-kicker { color: #486657; }
+.field input, .field select, .field textarea, .line-row input,
+.case-picker, .upload-input { color: #24382e; }
+.field input::placeholder, .field textarea::placeholder,
+.line-row input::placeholder { color: #65766b; opacity: 1; }
+.badge { font-size: 11px; }
+.nav-count { font-size: 11px; }
+.section-heading h3, .panel-heading h2, .panel-heading h3,
+.finding-copy strong, .action-bar strong { color: #263a30; }
+.meta-list dd, .field > span { color: #34473c; }

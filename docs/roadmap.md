@@ -258,7 +258,8 @@ recorded honestly.
 **Goal:** Make the project easy for recruiters and engineers to
 understand and evaluate.
 
-Deliverables: - Clear GitHub README. - Architecture and workflow
+Deliverables: - Improve UI readability and space usage using the provided
+screenshots as visual guidance. - Clear GitHub README. - Architecture and workflow
 diagrams. - Database and API documentation. - Security and PII-handling
 documentation. - Local setup and testing instructions. - AWS
 architecture and optional deployment guide. - Synthetic sample documents

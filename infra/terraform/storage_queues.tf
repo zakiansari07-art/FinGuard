@@ -50,19 +50,19 @@ resource "aws_s3_bucket_lifecycle_configuration" "documents" {
 }
 
 resource "aws_sqs_queue" "dead_letter" {
-  name                      = "${local.name}-document-jobs-dlq"
-  message_retention_seconds = 1_209_600
-  kms_master_key_id         = aws_kms_key.application.arn
+  name                              = "${local.name}-document-jobs-dlq"
+  message_retention_seconds         = 1209600
+  kms_master_key_id                 = aws_kms_key.application.arn
   kms_data_key_reuse_period_seconds = 300
-  tags                      = { Name = "${local.name}-document-jobs-dlq" }
+  tags                              = { Name = "${local.name}-document-jobs-dlq" }
 }
 
 resource "aws_sqs_queue" "documents" {
-  name                       = "${local.name}-document-jobs"
-  visibility_timeout_seconds = 300
-  message_retention_seconds  = 345_600
-  receive_wait_time_seconds  = 10
-  kms_master_key_id          = aws_kms_key.application.arn
+  name                              = "${local.name}-document-jobs"
+  visibility_timeout_seconds        = 300
+  message_retention_seconds         = 345600
+  receive_wait_time_seconds         = 10
+  kms_master_key_id                 = aws_kms_key.application.arn
   kms_data_key_reuse_period_seconds = 300
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.dead_letter.arn

@@ -1,8 +1,8 @@
 # FinGuard — Project Status
 
-**Overall status:** Milestone 13 complete; awaiting approval to continue
-**Current milestone:** 13 — Testing and hardening (complete)
-**Last updated:** 2026-12-18
+**Overall status:** Milestone 14 implementation complete; awaiting approval
+**Current milestone:** 14 — Terraform and optional AWS deployment (complete)
+**Last updated:** 2026-12-19
 
 ## Project objective
 
@@ -25,7 +25,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 11 | Human approval and audit | Complete |
 | 12 | Frontend integration | Complete |
 | 13 | Testing and hardening | Complete |
-| 14 | Terraform and optional AWS deployment | Not started |
+| 14 | Terraform and optional AWS deployment | Complete |
 | 15 | Portfolio documentation and demonstration | Not started |
 
 ## Completed milestone: 1 — Architecture and technical design
@@ -469,3 +469,21 @@ After each milestone, record its status/date, completed deliverables, changed fi
 **Known limitations:** LocalStack does not validate AWS IAM, Cognito, Textract, networking, or production cloud failures. PII evaluation data is small and cannot establish complete detection or removal. The browser UI is covered by lint/type/build and the core workflow by backend integration tests; no real AWS or OpenAI calls were made.
 
 **Next action:** Stop and wait for explicit approval before starting Milestone 14.
+
+## Completed milestone: 14 — Terraform and optional AWS deployment
+
+**Status:** Implementation and local Terraform validation complete; awaiting user approval before Milestone 15.
+
+### Deliverables
+
+- [x] Terraform defines VPC/subnets/NAT, IAM, Cognito, private encrypted S3, SQS/DLQ, encrypted RDS PostgreSQL, ECR, ECS Fargate, ALB, KMS, Secrets Manager, CloudWatch logs and alarm resources.
+- [x] Added outputs for resource identifiers and endpoints without exposing credential values.
+- [x] Added `infra/terraform/demo.tfvars.example` with non-secret demo settings.
+- [x] Added deployment, image publishing, migration, cost, secret handling and teardown guidance in `infra/terraform/README.md`.
+- [x] Fixed invalid numeric syntax in SQS retention and removed a deprecated service discovery setting.
+
+**Checks run:** `terraform fmt -recursive` — passed; `terraform init -backend=false -input=false -upgrade` — passed using AWS provider v6.75.0; `terraform validate` — passed. No AWS plan or apply was run. No cloud resources were provisioned.
+
+**Decisions and limitations:** ECS services remain disabled by default and require an ACM certificate to enable. Documentation warns that app DB credentials should be separated from the RDS master credential before production use. Cost guidance identifies major cost drivers but does not give estimates; use AWS Pricing Calculator for a deployment-specific estimate. No AWS permissions, networking, deployment, or teardown behavior was tested against a live account.
+
+**Next action:** Stop and wait for explicit approval before Milestone 15.
