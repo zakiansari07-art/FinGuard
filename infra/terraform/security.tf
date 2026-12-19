@@ -5,6 +5,53 @@ resource "aws_kms_key" "application" {
   tags                    = { Name = "${local.name}-key" }
 }
 
+resource "aws_kms_key_policy" "application" {
+  key_id = aws_kms_key.application.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+
+    Statement = [
+      {
+        Sid    = "EnableIAMUserPermissions"
+        Effect = "Allow"
+
+        Principal = {
+          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
+        }
+
+        Action   = "kms:*"
+        Resource = "*"
+      },
+
+      {
+        Sid    = "AllowCloudWatchLogs"
+        Effect = "Allow"
+
+        Principal = {
+          Service = "logs.${var.aws_region}.amazonaws.com"
+        }
+
+        Action = [
+          "kms:Encrypt",
+          "kms:Decrypt",
+          "kms:ReEncrypt*",
+          "kms:GenerateDataKey*",
+          "kms:DescribeKey"
+        ]
+
+        Resource = "*"
+
+        Condition = {
+          ArnEquals = {
+            "kms:EncryptionContext:aws:logs:arn" = "arn:aws:logs:${var.aws_region}:${data.aws_caller_identity.current.account_id}:log-group:/finguard/${local.name}/*"
+          }
+        }
+      }
+    ]
+  })
+}
+
 resource "aws_kms_alias" "application" {
   name          = "alias/${local.name}"
   target_key_id = aws_kms_key.application.key_id

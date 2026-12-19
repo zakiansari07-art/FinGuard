@@ -111,7 +111,7 @@ variable "database_multi_az" {
 variable "database_backup_retention_days" {
   description = "Automated RDS backup retention in days."
   type        = number
-  default     = 7
+  default     = 1
 }
 
 variable "database_deletion_protection" {

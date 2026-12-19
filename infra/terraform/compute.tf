@@ -1,5 +1,6 @@
 resource "aws_ecr_repository" "web" {
   name                 = "${local.name}-web"
+  force_delete         = true
   image_tag_mutability = "IMMUTABLE"
   image_scanning_configuration { scan_on_push = true }
   encryption_configuration { encryption_type = "AES256" }
@@ -8,6 +9,7 @@ resource "aws_ecr_repository" "web" {
 
 resource "aws_ecr_repository" "backend" {
   name                 = "${local.name}-backend"
+  force_delete         = true
   image_tag_mutability = "IMMUTABLE"
   image_scanning_configuration { scan_on_push = true }
   encryption_configuration { encryption_type = "AES256" }
@@ -68,18 +70,21 @@ resource "aws_cloudwatch_log_group" "web" {
   name              = "/finguard/${local.name}/web"
   retention_in_days = var.log_retention_days
   kms_key_id        = aws_kms_key.application.arn
+  depends_on        = [aws_kms_key_policy.application]
 }
 
 resource "aws_cloudwatch_log_group" "api" {
   name              = "/finguard/${local.name}/api"
   retention_in_days = var.log_retention_days
   kms_key_id        = aws_kms_key.application.arn
+  depends_on        = [aws_kms_key_policy.application]
 }
 
 resource "aws_cloudwatch_log_group" "worker" {
   name              = "/finguard/${local.name}/worker"
   retention_in_days = var.log_retention_days
   kms_key_id        = aws_kms_key.application.arn
+  depends_on        = [aws_kms_key_policy.application]
 }
 
 data "aws_iam_policy_document" "ecs_tasks_assume_role" {
@@ -191,7 +196,10 @@ locals {
     { name = "DATABASE_PASSWORD", valueFrom = "${local.database_secret_arn}:password::" }
   ]
   openai_secrets = var.llm_provider == "openai" || var.embedding_provider == "openai" ? [
-    { name = "OPENAI_API_KEY", valueFrom = aws_secretsmanager_secret.openai.arn }
+    {
+      name      = "OPENAI_API_KEY"
+      valueFrom = "${aws_secretsmanager_secret.openai.arn}:OPENAI_API_KEY::"
+    }
   ] : []
   backend_environment = [
     { name = "APP_ENV", value = "production" },
