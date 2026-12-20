@@ -35,6 +35,34 @@ def test_document_upload_validation_rejects_unsafe_inputs(
     assert db_session.scalars(select(Document)).all() == []
 
 
+def test_document_upload_stores_procurement_document_type(
+    client: TestClient,
+    db_session: Session,
+    tenant: Tenant,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    case = InvoiceCase(tenant_id=tenant.id)
+    db_session.add(case)
+    db_session.flush()
+    monkeypatch.setattr(storage, "create_upload_url", lambda *_: "http://storage/upload")
+    response = client.post(
+        f"/api/v1/tenants/{tenant.id}/cases/{case.id}/documents",
+        json={
+            "filename": "purchase-order.pdf",
+            "media_type": "application/pdf",
+            "byte_size": 12,
+            "document_type": "purchase_order",
+        },
+    )
+
+    assert response.status_code == 201
+    document = db_session.scalar(
+        select(Document).where(Document.id == response.json()["document_id"])
+    )
+    assert document is not None
+    assert document.document_type == "purchase_order"
+
+
 def test_upload_completion_retrieval_and_deletion(
     client: TestClient,
     db_session: Session,

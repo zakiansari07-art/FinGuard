@@ -1,3 +1,4 @@
+import json
 from uuid import uuid4
 
 import pytest
@@ -27,6 +28,7 @@ def test_mock_textract_normalizes_supported_document_types(
     assert data["document_number"] == document_number
     assert confidence["document_number"] is not None
     assert result.raw_output["Blocks"]
+    assert len(json.loads(data["line_items"] or "[]")) == 2
 
 
 def test_invoice_extracts_vendor_gstin_amounts_and_field_confidence() -> None:
@@ -46,6 +48,26 @@ def test_invoice_extracts_vendor_gstin_amounts_and_field_confidence() -> None:
     assert data["cess_amount"] is None
     assert data["total_amount"] == "11800.00"
     assert confidence["total_amount"] == 98.3
+
+
+@pytest.mark.parametrize(
+    ("fixture", "line_description", "quantity_field", "quantity"),
+    [
+        ("purchase_order", "Industrial supplies", "quantity", "1"),
+        ("grn", "Industrial supplies", "received_quantity", "1"),
+    ],
+)
+def test_procurement_ocr_extracts_verifiable_line_fields(
+    fixture: str, line_description: str, quantity_field: str, quantity: str
+) -> None:
+    result = MockTextractAdapter(fixture).detect_text("private", "object-key", uuid4())
+    data, confidence = normalize_ocr(result)
+
+    assert data["line_description"] == line_description
+    assert data[quantity_field] == quantity
+    assert confidence[quantity_field] is not None
+    if fixture == "purchase_order":
+        assert data["unit_price"] == "10000.00"
 
 
 def test_incomplete_ocr_keeps_missing_values_and_confidence_explicit() -> None:
@@ -89,6 +111,49 @@ class FakeTextractClient:
         return self.responses.pop(0)
 
 
+class FakeTextractTableClient:
+    def __init__(self) -> None:
+        self.start_params: dict[str, object] = {}
+
+    def start_document_analysis(self, **kwargs: object) -> dict[str, str]:
+        self.start_params = kwargs
+        return {"JobId": "table-job-1"}
+
+    def get_document_analysis(self, **_kwargs: object) -> dict[str, object]:
+        blocks: list[dict[str, object]] = []
+        relationships: list[str] = []
+        for row_index, row in enumerate(
+            [["Description", "Quantity"], ["Bolts", "10"], ["Nuts", "20"]], start=1
+        ):
+            for column_index, value in enumerate(row, start=1):
+                cell_id = f"cell-{row_index}-{column_index}"
+                word_id = f"word-{row_index}-{column_index}"
+                relationships.append(cell_id)
+                blocks.extend(
+                    [
+                        {
+                            "BlockType": "CELL",
+                            "Id": cell_id,
+                            "RowIndex": row_index,
+                            "ColumnIndex": column_index,
+                            "Confidence": 97.0,
+                            "Relationships": [{"Type": "CHILD", "Ids": [word_id]}],
+                        },
+                        {"BlockType": "WORD", "Id": word_id, "Text": value},
+                    ]
+                )
+        blocks.insert(
+            0,
+            {
+                "BlockType": "TABLE",
+                "Id": "table-1",
+                "Relationships": [{"Type": "CHILD", "Ids": relationships}],
+            },
+        )
+        blocks.append({"BlockType": "LINE", "Text": "PURCHASE ORDER", "Confidence": 99.0})
+        return {"JobStatus": "SUCCEEDED", "Blocks": blocks}
+
+
 def test_textract_adapter_polls_and_collects_all_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = FakeTextractClient()
     monkeypatch.setattr("finguard.ocr.provider.time.sleep", lambda _: None)
@@ -117,3 +182,17 @@ def test_textract_job_failure_is_recoverable() -> None:
         TextractAdapter(FailedTextractClient(), timeout_seconds=1).detect_text(
             "private", "object-key", uuid4()
         )
+
+
+def test_textract_table_analysis_returns_multiple_rows() -> None:
+    fake = FakeTextractTableClient()
+    result = TextractAdapter(fake, timeout_seconds=1).detect_text(
+        "private", "object-key", uuid4(), "purchase_order"
+    )
+    data, _ = normalize_ocr(result)
+
+    assert fake.start_params["FeatureTypes"] == ["TABLES"]
+    assert [row["description"] for row in json.loads(data["line_items"] or "[]")] == [
+        "Bolts",
+        "Nuts",
+    ]

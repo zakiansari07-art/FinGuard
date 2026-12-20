@@ -4,6 +4,15 @@ resource "aws_cognito_user_pool" "main" {
   auto_verified_attributes = ["email"]
   deletion_protection      = "INACTIVE"
 
+  admin_create_user_config {
+    allow_admin_create_user_only = false
+    invite_message_template {
+      email_subject = "Your FinGuard workspace invitation"
+      email_message = "Your FinGuard workspace invitation is for {username}. Temporary password: {####}. Sign in to complete setup."
+      sms_message   = "FinGuard username: {username}; temporary password: {####}."
+    }
+  }
+
   password_policy {
     minimum_length                   = 12
     require_lowercase                = true

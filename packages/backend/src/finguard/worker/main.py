@@ -16,7 +16,12 @@ from finguard.config import get_settings
 from finguard.database import SessionLocal
 from finguard.models import AnonymizedDocumentContent, Document, ExtractionRun
 from finguard.ocr.normalize import normalize_ocr
-from finguard.ocr.provider import OCRProvider, OCRProviderError, get_ocr_provider
+from finguard.ocr.provider import (
+    MockTextractAdapter,
+    OCRProvider,
+    OCRProviderError,
+    get_ocr_provider,
+)
 from finguard.pii.redaction import PiiRedactionError, anonymize_text
 
 logger = logging.getLogger(__name__)
@@ -62,6 +67,12 @@ def process_job(db: Session, job: DocumentJob, provider: OCRProvider | None = No
             return False
 
     current_provider = provider or get_ocr_provider()
+    if provider is None and isinstance(current_provider, MockTextractAdapter):
+        fixture = {
+            "purchase_order": "purchase_order",
+            "goods_receipt": "grn",
+        }.get(document.document_type, get_settings().mock_textract_fixture)
+        current_provider = MockTextractAdapter(fixture)
     run = _get_or_create_run(db, job, current_provider)
     if run is None or run.status == "succeeded":
         return False
@@ -75,7 +86,9 @@ def process_job(db: Session, job: DocumentJob, provider: OCRProvider | None = No
         db.commit()
 
     try:
-        result = current_provider.detect_text(get_settings().s3_bucket, job.object_key, run.id)
+        result = current_provider.detect_text(
+            get_settings().s3_bucket, job.object_key, run.id, document.document_type
+        )
         normalized_data, field_confidence = normalize_ocr(result)
         text = "\n".join(line.text for line in result.lines)
         preserved = [

@@ -68,6 +68,10 @@ class Document(Base):
             "status IN ('pending_upload', 'uploaded', 'queued', 'stored', 'failed', 'deleted')",
             name="ck_documents_status",
         ),
+        CheckConstraint(
+            "document_type IN ('invoice', 'purchase_order', 'goods_receipt')",
+            name="ck_documents_type",
+        ),
         UniqueConstraint("object_key", name="uq_documents_object_key"),
         Index("ix_documents_tenant_case", "tenant_id", "case_id"),
     )
@@ -80,6 +84,7 @@ class Document(Base):
     )
     case_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    document_type: Mapped[str] = mapped_column(String(30), nullable=False, server_default="invoice")
     media_type: Mapped[str | None] = mapped_column(String(255))
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
     object_key: Mapped[str | None] = mapped_column(String(1024))

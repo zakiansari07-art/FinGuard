@@ -14,6 +14,7 @@ from finguard.api.privacy import router as privacy_router
 from finguard.api.reconciliation import router as reconciliation_router
 from finguard.api.reviews import router as reviews_router
 from finguard.api.validations import router as validations_router
+from finguard.api.workspaces import router as workspaces_router
 from finguard.config import get_settings
 from finguard.database import check_database, dispose_database
 from finguard.logging import configure_logging
@@ -37,6 +38,7 @@ app.include_router(reconciliation_router)
 app.include_router(privacy_router)
 app.include_router(analysis_router)
 app.include_router(reviews_router)
+app.include_router(workspaces_router)
 
 
 @app.exception_handler(Exception)

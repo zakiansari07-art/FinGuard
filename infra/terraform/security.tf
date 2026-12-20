@@ -160,7 +160,9 @@ resource "aws_security_group" "database" {
 }
 
 resource "aws_secretsmanager_secret" "openai" {
-  name                    = "${local.name}/openai-api-key"
+  # v2 avoids a name collision when a prior demo secret is pending deletion
+  # during Secrets Manager's recovery window.
+  name                    = "${local.name}/openai-api-key-v2"
   description             = "Optional provider key. Populate out of band; Terraform never stores its value."
   kms_key_id              = aws_kms_key.application.arn
   recovery_window_in_days = 7

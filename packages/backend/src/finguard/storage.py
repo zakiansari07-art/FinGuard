@@ -76,3 +76,12 @@ def read_signature(object_key: str, length: int = 8) -> bytes:
 
 def delete_document(object_key: str) -> None:
     _s3_client().delete_object(Bucket=get_settings().s3_bucket, Key=object_key)
+
+
+def store_private_bytes(object_key: str, content: bytes, media_type: str) -> None:
+    _s3_client().put_object(
+        Bucket=get_settings().s3_bucket,
+        Key=object_key,
+        Body=content,
+        ContentType=media_type,
+    )

@@ -63,7 +63,6 @@ resource "aws_service_discovery_service" "api" {
     }
     routing_policy = "MULTIVALUE"
   }
-  health_check_custom_config {}
 }
 
 resource "aws_cloudwatch_log_group" "web" {
@@ -146,6 +145,14 @@ resource "aws_iam_role_policy" "api_task" {
       Effect   = "Allow"
       Action   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
       Resource = aws_kms_key.application.arn
+      }, {
+      Effect   = "Allow"
+      Action   = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
+      Resource = aws_cognito_user_pool.main.arn
+      }, {
+      Effect   = "Allow"
+      Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection", "textract:StartDocumentAnalysis", "textract:GetDocumentAnalysis"]
+      Resource = "*"
     }]
   })
 }
@@ -179,7 +186,7 @@ resource "aws_iam_role_policy" "worker_task" {
       Resource = aws_sqs_queue.dead_letter.arn
       }, {
       Effect   = "Allow"
-      Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection"]
+      Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection", "textract:StartDocumentAnalysis", "textract:GetDocumentAnalysis"]
       Resource = "*"
       }, {
       Effect   = "Allow"
@@ -206,6 +213,7 @@ locals {
     { name = "AWS_DEFAULT_REGION", value = var.aws_region },
     { name = "COGNITO_ISSUER_URL", value = "https://cognito-idp.${var.aws_region}.amazonaws.com/${aws_cognito_user_pool.main.id}" },
     { name = "COGNITO_CLIENT_ID", value = aws_cognito_user_pool_client.web.id },
+    { name = "COGNITO_USER_POOL_ID", value = aws_cognito_user_pool.main.id },
     { name = "DATABASE_HOST", value = aws_db_instance.main.address },
     { name = "DATABASE_PORT", value = tostring(aws_db_instance.main.port) },
     { name = "DATABASE_NAME", value = aws_db_instance.main.db_name },

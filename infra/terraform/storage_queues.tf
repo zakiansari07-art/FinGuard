@@ -4,6 +4,19 @@ resource "aws_s3_bucket" "documents" {
   tags          = { Name = "${local.name}-documents" }
 }
 
+resource "aws_s3_bucket_cors_configuration" "documents" {
+  count  = var.web_origin == "" ? 0 : 1
+  bucket = aws_s3_bucket.documents.id
+
+  cors_rule {
+    allowed_headers = ["content-type", "x-amz-*"]
+    allowed_methods = ["GET", "HEAD", "PUT"]
+    allowed_origins = [var.web_origin]
+    expose_headers  = ["ETag"]
+    max_age_seconds = 3000
+  }
+}
+
 resource "aws_s3_bucket_public_access_block" "documents" {
   bucket                  = aws_s3_bucket.documents.id
   block_public_acls       = true

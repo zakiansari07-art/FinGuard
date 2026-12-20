@@ -58,6 +58,27 @@ output "backend_ecr_repository_url" {
   value       = aws_ecr_repository.backend.repository_url
 }
 
+output "ecs_cluster_name" {
+  description = "ECS cluster used by the application services and migration task."
+  value       = aws_ecs_cluster.main.name
+}
+
+output "api_task_definition_arn" {
+  description = "API task definition used for one-off database migrations."
+  value       = aws_ecs_task_definition.api.arn
+}
+
+output "application_subnet_ids" {
+  description = "Private application subnets used by ECS tasks."
+  value       = aws_subnet.application[*].id
+}
+
+output "api_task_security_group_id" {
+  description = "Security group allowing the API task and one-off migrations to reach RDS."
+  value       = aws_security_group.api.id
+}
+
+
 output "load_balancer_dns_name" {
   description = "Public ALB DNS name."
   value       = aws_lb.main.dns_name

@@ -18,6 +18,7 @@ class PurchaseOrderLineCreate(BaseModel):
 class PurchaseOrderCreate(BaseModel):
     number: str = Field(min_length=1, max_length=100)
     vendor_id: UUID
+    case_id: UUID | None = None
     order_date: date | None = None
     lines: list[PurchaseOrderLineCreate] = Field(min_length=1, max_length=200)
 

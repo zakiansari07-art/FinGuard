@@ -125,6 +125,17 @@ def create_purchase_order(
         raise HTTPException(
             status_code=422, detail="Vendor must belong to the purchase order tenant"
         )
+    if payload.case_id is not None:
+        invoice_case = db.scalar(
+            select(InvoiceCase).where(
+                InvoiceCase.id == payload.case_id, InvoiceCase.tenant_id == tenant_id
+            )
+        )
+        if invoice_case is None:
+            raise HTTPException(status_code=404, detail="Case not found")
+        if invoice_case.vendor_id not in (None, payload.vendor_id):
+            raise HTTPException(status_code=409, detail="Case is linked to a different supplier")
+        invoice_case.vendor_id = payload.vendor_id
     if db.scalar(
         select(PurchaseOrder.id).where(
             PurchaseOrder.tenant_id == tenant_id,

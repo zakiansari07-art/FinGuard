@@ -11,6 +11,95 @@ The supported local workflow covers tenant-scoped invoice cases, private documen
 
 The GIF will demonstrate upload, extraction review, discrepancy checks, evidence-linked analysis, and the separate human decision.
 
+## Architecture
+
+### High-level architecture
+
+```mermaid
+flowchart LR
+  U[AP users and approvers] -->|HTTPS| ALB[Application Load Balancer]
+  ALB --> WEB[Next.js web app]
+  WEB --> API[FastAPI modular monolith]
+  AUTH[Amazon Cognito] -. identity tokens .-> WEB
+  API --> DB[(RDS PostgreSQL and pgvector)]
+  API --> S3[(Private S3 document and policy files)]
+  API --> Q[SQS document queue and DLQ]
+  Q --> WORKER[Python document worker]
+  WORKER --> S3
+  WORKER --> TEX[Amazon Textract]
+  WORKER --> DB
+  API --> PII[Presidio redaction]
+  API --> RAG[Tenant-scoped policy retrieval]
+  RAG --> DB
+  API --> LLM[Optional LLM provider]
+  API --> AUDIT[Human approval and audit trail]
+  subgraph AWS boundary
+    ALB
+    WEB
+    API
+    DB
+    S3
+    Q
+    WORKER
+    TEX
+    AUTH
+    KMS[AWS KMS and Secrets Manager]
+    CW[CloudWatch]
+  end
+  KMS -. encrypts .-> DB
+  KMS -. encrypts .-> S3
+  CW -. logs and alarms .-> API
+```
+
+### Low-level request and document flow
+
+```mermaid
+sequenceDiagram
+  actor User as AP user
+  participant Web as Next.js
+  participant Cognito as Cognito
+  participant API as FastAPI
+  participant DB as PostgreSQL / pgvector
+  participant S3 as Private S3
+  participant Queue as SQS
+  participant Worker as Document worker
+  participant Textract as Textract
+  participant LLM as Optional LLM
+
+  User->>Web: Sign in and select or create workspace
+  Web->>Cognito: Authenticate credentials
+  Cognito-->>Web: Access token
+  Web->>API: Request workspace data with token
+  API->>API: Verify token and tenant membership / role
+  API->>DB: Read tenant-scoped records
+  DB-->>Web: Workspace response
+
+  User->>Web: Upload PO, GRN, or invoice
+  Web->>API: Request upload target and document metadata
+  API->>DB: Save pending document
+  API-->>Web: Short-lived presigned S3 URL
+  Web->>S3: PUT file bytes (origin-scoped CORS)
+  Web->>API: Complete upload
+  API->>S3: Validate object metadata and signature
+  API->>Queue: Enqueue tenant/document IDs and object key
+  Queue->>Worker: Deliver processing job
+  Worker->>S3: Read private original
+  Worker->>Textract: Extract text and table rows
+  Textract-->>Worker: OCR blocks and tables
+  Worker->>DB: Save immutable OCR and normalized fields
+  User->>Web: Review and correct extracted fields / rows
+  Web->>API: Save corrections and run checks
+  API->>DB: Persist validation and PO/GRN reconciliation evidence
+  API->>API: Redact relevant PII with Presidio
+  API->>DB: Retrieve approved tenant policy chunks
+  API->>LLM: Send structured findings and redacted context
+  LLM-->>API: Evidence-linked explanation
+  API->>DB: Save analysis and append-only audit events
+  User->>Web: Separate authorized human approval or rejection
+  Web->>API: Submit decision with reason
+  API->>DB: Enforce approver role and persist decision
+```
+
 ## AWS deployment
 
 An optional Terraform configuration describes the AWS deployment: VPC subnets and routing, ALB, ECS Fargate, ECR, RDS PostgreSQL, private S3, SQS with a dead-letter queue, Cognito, KMS, Secrets Manager, IAM, and CloudWatch. ECS services default to disabled, and Terraform does not create resources until an operator explicitly reviews and applies a plan. No AWS resources have been provisioned or live-tested for this repository.
@@ -21,6 +110,8 @@ For a disposable evaluation environment:
 2. Configure an AWS CLI profile for a disposable account and copy `infra/terraform/demo.tfvars.example` to an ignored local `.auto.tfvars` file.
 3. From `infra/terraform`, run `terraform init`, `terraform fmt -check -recursive`, and `terraform validate` to prepare and verify the configuration. These commands do not deploy infrastructure.
 4. Only if you explicitly choose to deploy, review `terraform plan` and its costs before applying. Build and push the web/backend images to the created ECR repositories, then enable services with an issued regional ACM certificate as described in the guide.
+
+For a guided build, deploy, database migration, and teardown flow, use [`scripts/aws-demo.sh`](scripts/aws-demo.sh). It shows Terraform plans before applying and requires an exact account/environment confirmation before destroy. See the [deployment guide](infra/terraform/README.md) for prerequisites, costs, secret setup, and data deletion behavior. The script has not been run against live AWS.
 5. Follow the documented teardown procedure after evaluation and verify that resources and billable artifacts are removed.
 
 The included defaults are for evaluation, not a production capacity or security sign-off. Production use requires account-specific review, a remote encrypted Terraform state backend, least-privilege application database credentials, operational monitoring, and live AWS validation.
@@ -85,7 +176,7 @@ curl -X POST http://localhost:8000/api/v1/tenants/<tenant-id>/documents/<documen
 
 Use the target's `upload_url` for the HTTP PUT, set its `required_headers`, then retrieve the document from `/api/v1/tenants/<tenant-id>/documents/<document-id>` to obtain a download URL. List case documents at `/api/v1/tenants/<tenant-id>/cases/<case-id>/documents`; delete with HTTP DELETE on the document URL. Admins and members can upload/delete; approvers have read-only access. Queue payloads contain tenant/document IDs and the opaque object key only. Repeated jobs are safe; after three failed receives, the worker marks the document failed from the DLQ.
 
-Read extraction runs at `/api/v1/tenants/<tenant-id>/documents/<document-id>/extractions`. Each run keeps provider OCR output immutable and exposes normalized fields, confidence, and any analyst corrections. Admins and members can correct a field through `/extractions/<run-id>/corrections/<field-name>` and retry a failed extraction through `/extractions/retry`; corrections are stored as separate history and do not overwrite OCR evidence. Local development uses the deterministic mock by default. Set `OCR_PROVIDER=mock` and choose `MOCK_TEXTRACT_FIXTURE=invoice`, `purchase_order`, `grn`, or `incomplete` to select a realistic fixture. Set `OCR_PROVIDER=textract` in an AWS environment to use asynchronous Amazon Textract; local LocalStack does not emulate Textract.
+Read extraction runs at `/api/v1/tenants/<tenant-id>/documents/<document-id>/extractions`. Each run keeps provider OCR output immutable and exposes normalized fields, confidence, line items, and analyst corrections. Admins and members can correct a field through `/extractions/<run-id>/corrections/<field-name>` and retry a failed extraction through `/extractions/retry`; corrections are stored as separate history and do not overwrite OCR evidence. Local development uses deterministic mock fixtures with multiple invoice, PO and GRN rows. Set `OCR_PROVIDER=mock` and choose `MOCK_TEXTRACT_FIXTURE=invoice`, `purchase_order`, `grn`, or `incomplete`. AWS uses asynchronous Textract table analysis for invoice/PO/GRN documents; policy text extraction uses text detection. Local LocalStack does not emulate Textract.
 
 Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_ENV=production`, `COGNITO_ISSUER_URL`, and `COGNITO_CLIENT_ID`; API users must be provisioned with their Cognito subject and tenant membership before they can access data.
 
@@ -93,7 +184,7 @@ Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_EN
 
 Start the local stack with `docker compose up --build`, then open [http://localhost:3000](http://localhost:3000). The browser UI accepts the UUID of an already provisioned local tenant and user; it does not create identities. The API validates the local bearer credential and tenant membership on every request. In this MVP, production Cognito login is not wired into the browser.
 
-From the dashboard, create a supplier and invoice case, upload a PDF/JPG/PNG, review extracted values, save corrections, run deterministic validation, add/select a PO and receipt evidence, reconcile invoice lines, generate the evidence-linked analysis, and submit a reasoned approval or rejection from an authorized approver. The UI shows processing/errors, findings and evidence, policy citations, report history, and append-only audit events. Decisions remain tied to the selected analysis; no payment action is available.
+From the dashboard, create a procurement case when the PO is available. Upload and verify the PO, upload the GRN when goods arrive and match its extracted rows to PO lines, then upload the invoice. Textract/mock OCR provides multiple line items for review; users can edit, add, remove, and match rows before saving or reconciling. Run deterministic validation and reconciliation, generate evidence-linked analysis, then submit a reasoned approval or rejection from an authorized approver. Missing receipt evidence remains an incomplete match, not proof of non-delivery; no payment action is available.
 
 Download the synthetic one-page example at [http://localhost:3000/demo-invoice.pdf](http://localhost:3000/demo-invoice.pdf). The local mock Textract adapter uses its configured fixture rather than reading uploaded bytes, so the example document demonstrates the upload and source-review interface but does not determine local OCR output. The default fixture values are documented in the worker adapter. Uploaded files remain private in S3/LocalStack; the UI obtains a short-lived source URL when opening a document.
 
@@ -128,7 +219,7 @@ The backend implements foundation, tenant case management, authentication/author
 
 Deterministic invoice validation is available after a successful extraction. Admins can create immutable tenant tolerance versions with `POST /api/v1/tenants/{tenant_id}/validation-policies`; members can run `POST /api/v1/tenants/{tenant_id}/documents/{document_id}/validate` and authorized tenant users can retrieve saved findings. The initial built-in tolerance is INR 0.01 absolute and 0 percent. GSTIN checks validate structure only, not live registration. PO/GRN matching is planned for Milestone 8.
 
-Purchase orders and receipt evidence can be entered through the tenant-scoped `/api/v1/tenants/{tenant_id}/purchase-orders` and `/purchase-orders/{order_id}/goods-receipts` APIs. Reconcile an extracted invoice with `POST /documents/{document_id}/reconcile`, providing the invoice's structured line items. The saved run captures invoice, PO, receipt, and tolerance evidence. Current OCR extracts invoice totals, not item tables, so invoice line details must be supplied by the analyst. Partial or missing receipt records are reported as incomplete evidence; missing GRNs are not treated as proof of non-delivery.
+Purchase orders and receipt evidence can be entered through the tenant-scoped `/api/v1/tenants/{tenant_id}/purchase-orders` and `/purchase-orders/{order_id}/goods-receipts` APIs. Reconcile an extracted invoice with `POST /documents/{document_id}/reconcile`, providing the verified invoice line items. The saved run captures invoice, PO, receipt, and tolerance evidence. Partial or missing receipt records are reported as incomplete evidence; missing GRNs are not treated as proof of non-delivery.
 
 OCR processing now stores Presidio-anonymized text separately from immutable raw OCR. Read the redacted version using `GET /api/v1/tenants/{tenant_id}/documents/{document_id}/anonymized-content`. Local policy embeddings use the deterministic mock provider. To use OpenAI embeddings, set `EMBEDDING_PROVIDER=openai`, provide `OPENAI_API_KEY`, and choose the configured model. Create a policy version with `POST /policies`; it remains a draft until an admin approves it with `POST /policies/{policy_id}/approve`. `POST /policies/search` returns only currently effective approved policies for the authenticated tenant, with source and version metadata. Presidio patterns reduce PII exposure but do not guarantee complete removal.
 

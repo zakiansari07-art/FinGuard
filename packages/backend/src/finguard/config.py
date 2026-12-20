@@ -35,6 +35,7 @@ class Settings(BaseModel):
     log_level: str = "INFO"
     cognito_issuer_url: str | None = None
     cognito_client_id: str | None = None
+    cognito_user_pool_id: str | None = None
     database_url: str = "postgresql+psycopg://finguard:finguard@localhost:5432/finguard"
     aws_region: str = "ap-south-1"
     s3_bucket: str = "finguard-documents"
@@ -99,6 +100,7 @@ class Settings(BaseModel):
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             cognito_issuer_url=os.getenv("COGNITO_ISSUER_URL") or None,
             cognito_client_id=os.getenv("COGNITO_CLIENT_ID") or None,
+            cognito_user_pool_id=os.getenv("COGNITO_USER_POOL_ID") or None,
             database_url=_database_url_from_environment(),
             aws_region=os.getenv("AWS_DEFAULT_REGION", "ap-south-1"),
             s3_bucket=os.getenv("S3_BUCKET", "finguard-documents"),

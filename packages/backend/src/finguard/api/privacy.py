@@ -1,16 +1,20 @@
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
 from typing import Annotated, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from finguard.auth import require_tenant_roles
+from finguard.config import get_settings
 from finguard.database import get_session
 from finguard.models import AnonymizedDocumentContent, Document, PolicyChunk, PolicyDocument
 from finguard.models.identity import Membership
+from finguard.ocr.provider import get_ocr_provider
 from finguard.policies.chunking import chunk_policy
 from finguard.policies.embeddings import EmbeddingError, get_embedding_provider
 from finguard.schemas.privacy import (
@@ -20,6 +24,7 @@ from finguard.schemas.privacy import (
     PolicySearchRequest,
     PolicySearchResult,
 )
+from finguard.storage import store_private_bytes
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["privacy-and-policies"])
 read_tenant = require_tenant_roles("admin", "member", "approver")
@@ -64,6 +69,10 @@ def create_policy(
     db: Annotated[Session, Depends(get_session)],
     membership: Annotated[Membership, Depends(write_tenant)],
 ) -> PolicyDocument:
+    if payload.source_object_key:
+        expected_prefix = f"tenants/{tenant_id}/policy-sources/{membership.user_id}/"
+        if not payload.source_object_key.startswith(expected_prefix):
+            raise HTTPException(status_code=422, detail="Policy source upload is invalid")
     if payload.effective_until and payload.effective_until < payload.effective_from:
         raise HTTPException(status_code=422, detail="Policy effective date range is invalid")
     provider = get_embedding_provider()
@@ -92,6 +101,9 @@ def create_policy(
         effective_from=payload.effective_from,
         effective_until=payload.effective_until,
         source_reference=payload.source_reference,
+        source_object_key=payload.source_object_key,
+        source_filename=payload.source_filename,
+        source_media_type=payload.source_media_type,
         content_sha256=sha256(payload.content.encode()).hexdigest(),
         embedding_provider=provider.name,
         embedding_model=provider.model,
@@ -114,6 +126,72 @@ def create_policy(
     db.commit()
     db.refresh(policy)
     return policy
+
+
+@router.post("/policies/upload-preview")
+async def upload_policy_preview(
+    tenant_id: UUID,
+    membership: Annotated[Membership, Depends(admin_tenant)],
+    file: Annotated[UploadFile, File()],
+) -> dict[str, str]:
+    settings = get_settings()
+    filename = Path(file.filename or "policy").name[:255]
+    media_type = file.content_type or ""
+    if media_type == "application/pdf" and filename.lower().endswith(".pdf"):
+        allowed = "application/pdf"
+    elif (
+        media_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        and filename.lower().endswith(".docx")
+    ):
+        allowed = media_type
+    else:
+        raise HTTPException(status_code=415, detail="Upload a PDF or DOCX policy file")
+    content = await file.read(settings.max_document_size_bytes + 1)
+    if not content or len(content) > settings.max_document_size_bytes:
+        raise HTTPException(
+            status_code=413, detail="Policy file is empty or exceeds the 20 MiB limit"
+        )
+    if (allowed == "application/pdf" and not content.startswith(b"%PDF-")) or (
+        allowed.endswith("wordprocessingml.document") and not content.startswith(b"PK\x03\x04")
+    ):
+        raise HTTPException(status_code=415, detail="File content does not match its declared type")
+    object_key = f"tenants/{tenant_id}/policy-sources/{membership.user_id}/{uuid4().hex}/{filename}"
+    try:
+        if allowed == "application/pdf":
+            from pypdf import PdfReader
+
+            text = "\n".join(
+                page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages
+            ).strip()
+        else:
+            from docx import Document as WordDocument
+
+            text = "\n".join(
+                paragraph.text for paragraph in WordDocument(BytesIO(content)).paragraphs
+            ).strip()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=422, detail="The policy document could not be read"
+        ) from exc
+    try:
+        store_private_bytes(object_key, content, allowed)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Policy source storage is unavailable") from exc
+    if not text:
+        try:
+            settings_bucket = settings.s3_bucket
+            result = get_ocr_provider().detect_text(settings_bucket, object_key, uuid4())
+            text = "\n".join(line.text for line in result.lines).strip()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail="No text was extracted from this policy document"
+            ) from exc
+    return {
+        "filename": filename,
+        "media_type": allowed,
+        "source_object_key": object_key,
+        "content": text,
+    }
 
 
 @router.get("/policies", response_model=list[PolicyRead], dependencies=[Depends(read_tenant)])

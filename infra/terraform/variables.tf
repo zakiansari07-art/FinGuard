@@ -54,10 +54,26 @@ variable "acm_certificate_arn" {
   }
 }
 
+variable "web_origin" {
+  description = "Exact HTTPS origin of the deployed web application, used to scope browser uploads to S3."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.web_origin == "" || can(regex("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$", var.web_origin))
+    error_message = "web_origin must be an HTTPS origin without a path, such as https://finguard.example.com."
+  }
+}
+
 variable "deploy_services" {
   description = "Create the ALB listeners and run the three ECS services after images have been pushed to ECR."
   type        = bool
   default     = false
+
+  validation {
+    condition     = !var.deploy_services || var.web_origin != ""
+    error_message = "Set web_origin to the exact HTTPS application origin so browsers can upload documents to S3."
+  }
 }
 
 variable "container_image_tag" {

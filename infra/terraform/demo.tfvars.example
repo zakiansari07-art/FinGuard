@@ -1,6 +1,7 @@
 project_name                     = "finguard"
 environment                      = "demo"
 aws_region                       = "ap-south-1"
+web_origin                       = "https://invoices.example.com"
 availability_zone_count           = 2
 deploy_services                  = false
 container_image_tag              = "m14-demo"

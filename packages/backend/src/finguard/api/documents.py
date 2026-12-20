@@ -78,6 +78,7 @@ def create_document_upload(
         tenant_id=tenant_id,
         case_id=case_id,
         filename=filename,
+        document_type=payload.document_type,
         media_type=media_type,
         byte_size=payload.byte_size,
         object_key=object_key,

@@ -1,5 +1,4 @@
 import pytest
-
 from finguard.config import Settings
 
 
@@ -27,7 +26,9 @@ def test_database_url_can_be_built_from_secret_injected_components(
     )
 
 
-def test_database_host_requires_secret_injected_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_database_host_requires_secret_injected_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     monkeypatch.setenv("DATABASE_HOST", "db.example.test")
     monkeypatch.delenv("DATABASE_USER", raising=False)

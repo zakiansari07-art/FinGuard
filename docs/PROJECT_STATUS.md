@@ -1,7 +1,7 @@
 # FinGuard — Project Status
 
-**Overall status:** Milestone 14 implementation complete; awaiting approval
-**Current milestone:** 14 — Terraform and optional AWS deployment (complete)
+**Overall status:** Milestone 15 in progress
+**Current milestone:** 15 — Portfolio documentation and demonstration (in progress)
 **Last updated:** 2026-12-19
 
 ## Project objective
@@ -26,7 +26,7 @@ Build a portfolio-quality, locally runnable Accounts Payable compliance and reco
 | 12 | Frontend integration | Complete |
 | 13 | Testing and hardening | Complete |
 | 14 | Terraform and optional AWS deployment | Complete |
-| 15 | Portfolio documentation and demonstration | Not started |
+| 15 | Portfolio documentation and demonstration | In progress |
 
 ## Completed milestone: 1 — Architecture and technical design
 
@@ -487,3 +487,56 @@ After each milestone, record its status/date, completed deliverables, changed fi
 **Decisions and limitations:** ECS services remain disabled by default and require an ACM certificate to enable. Documentation warns that app DB credentials should be separated from the RDS master credential before production use. Cost guidance identifies major cost drivers but does not give estimates; use AWS Pricing Calculator for a deployment-specific estimate. No AWS permissions, networking, deployment, or teardown behavior was tested against a live account.
 
 **Next action:** Stop and wait for explicit approval before Milestone 15.
+
+### Milestone 15 — Cognito onboarding and policy administration
+
+**Status:** Feature implementation complete; Milestone 15 remains in progress for remaining portfolio demo deliverables.
+
+- Added Cognito sign-up, email confirmation, SRP sign-in, invitation temporary-password completion, workspace selection, token refresh and sign-out in the browser. Local UUID sign-in remains available when public Cognito configuration is absent.
+- Added first-workspace creation for a verified principal, tenant-scoped member listing/invitation/role changes/removal, membership lookup, and a last-admin guard. Cognito is used for invitations; PostgreSQL membership remains the authorization authority. Membership changes create immutable audit rows.
+- Added admin PDF/DOCX policy upload and text preview/edit before draft submission. Source files are stored privately; text-based PDFs/DOCX are parsed locally, and scanned PDFs use the configured Textract adapter. Existing policy text APIs remain compatible; policy approval stays explicit.
+- Added Cognito pool settings, least-privilege Cognito/Textract task permissions, parser dependencies, schema migrations, browser settings, and AWS build guidance for public Cognito IDs.
+- Extended case processing to start from a PO, then accept a GRN and invoice as they arrive. Uploads carry an explicit document type; OCR extraction is editable, and saving verified procurement fields creates a tenant PO or a GRN linked to the saved PO. Verified PO supplier is linked to the case.
+
+**Checks run:** Earlier Cognito/policy work: migrations through `0014` applied to local PostgreSQL; full backend suite against a clean temporary PostgreSQL database — `77 passed, 1 skipped`; targeted workspace/policy API tests — `10 passed`; Ruff, mypy, and frontend lint/typecheck/build passed. For the PO/GRN workflow follow-up, Ruff check/format and Python compilation passed. API tests could not start because Docker is unavailable in this session and the host virtualenv lacks PyJWT; frontend lint/typecheck could not run because dependencies are absent and `npm ci` failed resolving npm registry DNS. `git diff --check` passed. Migration `0015` was added but could not be applied locally. No live AWS integration was run.
+
+**Known limitations:** Textract table parsing supports common English column headers and the reviewer can edit/add/remove rows or link GRN rows to PO lines when extraction is ambiguous. Textract was not called against a live AWS account. A case can be opened before the supplier is linked; an existing supplier must be selected or matched from extracted name/GSTIN before saving its PO. The first verified signup may create a workspace without business verification or an email-domain allowlist. Tenant role changes are managed in the UI; no Cognito group is used as an authorization source. Policy scanned-PDF extraction currently runs synchronously in the API request. No product/architecture video has been recorded; the README still shows a demo placeholder.
+
+### Multi-line invoice, PO, and GRN extraction follow-up — `codex/multiline-po-grn-ocr`
+
+**Status:** Implemented on a new local branch; no live AWS resources or services used.
+
+- Textract now uses asynchronous `StartDocumentAnalysis` with `TABLES` for invoice, PO, and GRN documents; policy document OCR keeps its text-detection path. IAM allows only the Textract operations needed by the API/worker against the configured Textract service.
+- OCR normalization converts common item/quantity/rate/amount table columns into structured line items. Mock fixtures cover two rows each for invoices, POs, and GRNs.
+- The review UI displays and edits all extracted rows, supports adding/removing rows, saves line corrections separately from raw OCR, maps GRN lines to PO lines, and creates procurement records from the verified rows. Invoice reconciliation receives all reviewed invoice lines.
+- Updated README workflow guidance and added OCR table, multi-row worker, upload, and case-link tests.
+
+**Checks run:** Alembic upgrade from an empty temporary PostgreSQL database through `0015` — passed; targeted OCR/worker/upload/reconciliation tests — `25 passed`; full backend/PostgreSQL/LocalStack suite — `84 passed`; Ruff check — passed; Ruff format check — passed (76 files); mypy — no issues in 54 source files; frontend lint/typecheck/production build — passed; Terraform `fmt -check -recursive` — passed; Python compilation and `git diff --check` — passed. No live AWS Textract call was performed. Temporary test database was removed after checks.
+
+### Guided AWS demo deployment follow-up — `codex/aws-deploy-automation`
+
+**Status:** Implemented as a guarded operator script. The user later ran it in AWS; that apply partially created the foundation and failed on Cognito/SNS invitation config and a Secrets Manager name pending deletion, as detailed below.
+
+- Added `scripts/aws-demo.sh deploy` to initialize and show Terraform plans, bootstrap infrastructure/ECR, build and push uniquely tagged x86_64 images, enable ECS services, run Alembic migrations in private subnets, and print the ALB DNS name.
+- Added `scripts/aws-demo.sh destroy` to show the destroy plan, require typing the AWS account and environment, and delete the full versioned demo document bucket only after that confirmation.
+- Added Terraform outputs needed by the migration task and documented requirements, ACM/DNS setup, secret injection, billable-resource prompts, and data deletion behavior.
+
+**Checks run:** `bash -n scripts/aws-demo.sh` and `scripts/aws-demo.sh --help` — passed; Terraform format check and `git diff --check` — passed. Terraform validation could not load the locally installed AWS provider plugin (provider process exited before the schema handshake). No live AWS deployment or teardown was run.
+
+**Deployment script fix:** The first run exposed that Terraform returns success with an empty value for a missing named output. The script now checks the JSON output keys before deciding that the infrastructure exists and refuses to continue with empty ECR URLs. The failed attempt had no Terraform state/resources and stopped before any plan was applied. After the fix, `bash -n`, `--help`, the first-deploy bootstrap condition, and `git diff --check` passed.
+
+**Cognito plan fix:** Added the required `{username}` placeholder to the Cognito invitation template alongside `{####}`. `terraform fmt -check identity.tf` passed. Full validation in this environment remains blocked by the local AWS provider plugin failing to start; the user's Terraform plan identified this configuration error before applying any resource.
+
+**Partial AWS apply recovery:** The user-provided apply output shows AWS created the VPC, NAT gateway, RDS instance, ALB, ECS cluster, ECR repositories, S3, queues, KMS and related resources, then failed creating Cognito and the original Secrets Manager name. Added a non-empty Cognito SMS invitation template and changed the OpenAI secret resource name to `openai-api-key-v2` to avoid the existing pending-deletion name. The bootstrap check now requires populated ECR and Cognito outputs, so a rerun should reconcile the partial state before image build. No AWS changes were made by the agent.
+
+**Sign-in/migration diagnosis:** The API logs provided by the user show the Alembic migration task connecting to `127.0.0.1:5432`, while the ECS task receives RDS settings as `DATABASE_HOST`, `DATABASE_NAME`, `DATABASE_USER`, and `DATABASE_PASSWORD`. Updated `packages/backend/migrations/env.py` to use the shared application settings/database URL builder so Alembic and the API connect to the same RDS instance. The workspace API 500 is consistent with the schema migration not having completed. Agent did not change AWS resources.
+
+**Cloud Map apply recovery:** The user-provided Terraform error shows replacement of the API Cloud Map service failed because ECS had registered instances. Removed the `health_check_custom_config` block that forced replacement of the existing service. The existing DNS service remains configured for API discovery; no AWS resource was changed by the agent.
+
+**Sign-in proxy diagnosis:** The user reports the failed `/api/v1/workspaces` request returns 500 and the API log tail is empty. The web image was built with `API_PROXY_TARGET=http://api.finguard.internal:8000`, but this Terraform environment registers the API as `api.finguard-demo.internal` (namespace `${local.name}.internal`). Updated the AWS deploy script to derive the private API DNS name from the project/environment settings and changed the Dockerfile default to the Compose service hostname. A redeploy is needed to rebuild and replace the web image. No AWS changes were made by the agent.
+
+**Upload and layout follow-up:** Added origin-scoped S3 CORS for browser presigned PUT/GET/HEAD, requiring the demo operator to set `web_origin` to the app's exact HTTPS origin. The deploy script now fails early when it is missing. The upload UI reports a storage/network-specific error instead of a generic fetch failure. Adjusted case-document table sizing and wrapping, and gave it more width in the dashboard grid to eliminate the horizontal scrollbar and reduce the stretched appearance. Changes require a Terraform/web rebuild deployment; no AWS resources were changed by the agent.
+
+**Checks run:** `bash -n scripts/aws-demo.sh`, Terraform formatting for `variables.tf` and `storage_queues.tf`, and `git diff --check` — passed. Frontend lint could not run because `apps/web/node_modules` is absent (`eslint: command not found`). No AWS apply or browser upload test was performed.
+
+**Versioned bucket destroy fix:** The user reported S3 `BucketNotEmpty` during teardown. Terraform's AWS provider requires `force_destroy` to be applied successfully and recorded in state before destroy. Updated the teardown script to perform a separately confirmed targeted apply for the bucket, then show and confirm the full destroy plan.

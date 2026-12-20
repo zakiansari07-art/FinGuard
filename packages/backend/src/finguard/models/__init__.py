@@ -4,6 +4,7 @@ from finguard.models.base import Base
 from finguard.models.case_management import Document, InvoiceCase
 from finguard.models.extraction import ExtractionCorrection, ExtractionRun
 from finguard.models.identity import Membership, Tenant, User
+from finguard.models.membership_audit import MembershipAuditEvent
 from finguard.models.privacy_policy import (
     AnonymizedDocumentContent,
     PolicyChunk,
@@ -31,6 +32,7 @@ __all__ = [
     "GoodsReceiptLine",
     "InvoiceCase",
     "Membership",
+    "MembershipAuditEvent",
     "PurchaseOrder",
     "PurchaseOrderLine",
     "PolicyChunk",

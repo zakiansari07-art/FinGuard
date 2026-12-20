@@ -109,6 +109,36 @@ def test_reconciliation_endpoints_require_authentication(
     assert anonymous_client.get(f"/api/v1/tenants/{tenant.id}/purchase-orders").status_code == 401
 
 
+def test_verified_purchase_order_can_link_supplier_to_case(
+    client: TestClient, db_session: Session, tenant: Tenant
+) -> None:
+    vendor = Vendor(tenant_id=tenant.id, name="New Supplier")
+    case = InvoiceCase(tenant_id=tenant.id)
+    db_session.add_all([vendor, case])
+    db_session.flush()
+    response = client.post(
+        f"/api/v1/tenants/{tenant.id}/purchase-orders",
+        json={
+            "number": "PO-CASE-1",
+            "vendor_id": str(vendor.id),
+            "case_id": str(case.id),
+            "lines": [
+                {
+                    "line_number": 1,
+                    "description": "Materials",
+                    "quantity": "2",
+                    "unit_price": "5.00",
+                    "amount": "10.00",
+                }
+            ],
+        },
+    )
+
+    assert response.status_code == 201, response.text
+    db_session.refresh(case)
+    assert case.vendor_id == vendor.id
+
+
 def test_purchase_orders_are_tenant_scoped(client: TestClient) -> None:
     from uuid import uuid4
 

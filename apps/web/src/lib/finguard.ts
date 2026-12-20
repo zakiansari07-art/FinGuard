@@ -1,6 +1,9 @@
 export type LocalSession = {
   tenantId: string;
-  userId: string;
+  userId?: string;
+  email?: string;
+  role?: string;
+  accessToken?: string;
 };
 
 export type Vendor = { id: string; name: string; gstin: string | null };
@@ -13,6 +16,7 @@ export type DocumentRecord = {
   id: string;
   case_id: string;
   filename: string;
+  document_type: "invoice" | "purchase_order" | "goods_receipt";
   media_type: string | null;
   byte_size: number;
   status: string;
@@ -123,7 +127,7 @@ export async function apiRequest<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(options.headers);
-  headers.set("Authorization", `Bearer local:${session.userId}`);
+  headers.set("Authorization", session.accessToken ? `Bearer ${session.accessToken}` : `Bearer local:${session.userId}`);
   if (options.body && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
   }
@@ -151,6 +155,23 @@ export async function apiRequest<T>(
     throw new ApiError(response.status, message);
   }
 
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export async function apiRequestGlobal<T>(accessToken: string, path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${accessToken}`);
+  if (options.body && !(options.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const response = await fetch(`/api/v1${path}`, { ...options, headers, cache: "no-store" });
+  if (!response.ok) {
+    let message = `Request failed (${response.status})`;
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (body.detail) message = body.detail;
+    } catch { /* Keep status when the error is not JSON. */ }
+    throw new ApiError(response.status, message);
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }

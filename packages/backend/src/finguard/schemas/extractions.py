@@ -19,6 +19,11 @@ ExtractionField = Literal[
     "igst_amount",
     "cess_amount",
     "total_amount",
+    "line_description",
+    "quantity",
+    "unit_price",
+    "received_quantity",
+    "line_items",
 ]
 
 

@@ -17,7 +17,9 @@ import {
   ValidationRun,
   Vendor,
   apiRequest,
+  apiRequestGlobal,
 } from "@/lib/finguard";
+import { authenticate, confirmRegistration, currentAccessToken, register, signOutCognito } from "@/lib/cognito";
 
 type InvoiceLineDraft = {
   line_number: number;
@@ -26,6 +28,15 @@ type InvoiceLineDraft = {
   quantity: string;
   unit_price: string;
   amount: string;
+};
+
+type ProcurementDraftLine = {
+  description: string;
+  quantity: string;
+  unit_price: string;
+  amount: string;
+  received_quantity: string;
+  purchase_order_line_id: string;
 };
 
 type DetailState = {
@@ -41,8 +52,8 @@ type DetailState = {
 const SESSION_KEY = "finguard.local-session";
 const EXTRACTION_FIELDS = [
   ["document_type", "Document type"],
-  ["document_number", "Invoice number"],
-  ["document_date", "Invoice date"],
+  ["document_number", "Document number"],
+  ["document_date", "Document date"],
   ["vendor_name", "Supplier"],
   ["vendor_gstin", "Supplier GSTIN"],
   ["purchase_order_number", "Purchase order"],
@@ -54,7 +65,33 @@ const EXTRACTION_FIELDS = [
   ["igst_amount", "IGST"],
   ["cess_amount", "Cess"],
   ["total_amount", "Invoice total"],
+  ["line_description", "Line description"],
+  ["quantity", "Quantity"],
+  ["unit_price", "Unit price"],
+  ["received_quantity", "Received quantity"],
+  ["line_items", "Line items"],
 ] as const;
+const PROCUREMENT_FIELDS = {
+  purchase_order: ["document_type", "document_number", "document_date", "vendor_name", "vendor_gstin"],
+  goods_receipt: ["document_type", "document_number", "document_date", "purchase_order_number", "vendor_name"],
+} as const;
+
+function parseLineItems(value: string | null | undefined): ProcurementDraftLine[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as Array<Record<string, unknown>>;
+    return parsed.map((line) => ({
+      description: String(line.description ?? ""),
+      quantity: String(line.quantity ?? ""),
+      unit_price: String(line.unit_price ?? ""),
+      amount: String(line.amount ?? ""),
+      received_quantity: String(line.received_quantity ?? line.quantity ?? ""),
+      purchase_order_line_id: String(line.purchase_order_line_id ?? ""),
+    }));
+  } catch {
+    return [];
+  }
+}
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;
@@ -134,6 +171,24 @@ export default function Workbench() {
   const [sessionReady, setSessionReady] = useState(false);
   const [userId, setUserId] = useState("");
   const [tenantId, setTenantId] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmationCode, setConfirmationCode] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup" | "confirm" | "new-password" | "workspace" | "select-workspace">("signin");
+  const [newPassword, setNewPassword] = useState("");
+  const [pendingAccessToken, setPendingAccessToken] = useState("");
+  const [availableWorkspaces, setAvailableWorkspaces] = useState<Array<{ id: string; name: string; slug: string; role: string }>>([]);
+  const [members, setMembers] = useState<Array<{ user_id: string; email: string; display_name: string | null; role: string }>>([]);
+  const [memberEmail, setMemberEmail] = useState("");
+  const [memberRole, setMemberRole] = useState("member");
+  const [policyFile, setPolicyFile] = useState<File | null>(null);
+  const [policyContent, setPolicyContent] = useState("");
+  const [policySource, setPolicySource] = useState<{ key: string; filename: string; mediaType: string } | null>(null);
+  const [policyTitle, setPolicyTitle] = useState("");
+  const [policyKey, setPolicyKey] = useState("");
+  const [policyEffectiveFrom, setPolicyEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [policyRecords, setPolicyRecords] = useState<Array<{ id: string; title: string; policy_key: string; version: number; status: string; source_filename?: string | null }>>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
   const [cases, setCases] = useState<InvoiceCase[]>([]);
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
@@ -144,8 +199,10 @@ export default function Workbench() {
   const [detail, setDetail] = useState<DetailState>(emptyDetail);
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [invoiceLines, setInvoiceLines] = useState<InvoiceLineDraft[]>([]);
+  const [procurementLines, setProcurementLines] = useState<ProcurementDraftLine[]>([]);
   const [selectedPoId, setSelectedPoId] = useState("");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadType, setUploadType] = useState<"invoice" | "purchase_order" | "goods_receipt">("purchase_order");
   const [vendorName, setVendorName] = useState("");
   const [vendorGstin, setVendorGstin] = useState("");
   const [caseVendorId, setCaseVendorId] = useState("");
@@ -166,6 +223,25 @@ export default function Workbench() {
   const [showVendorComposer, setShowVendorComposer] = useState(false);
   const [showPoComposer, setShowPoComposer] = useState(false);
 
+  const refreshAdminData = useCallback(async () => {
+    if (!session) return;
+    try {
+      const myMembership = await apiRequest<{ role: string }>(session, "/membership");
+      if (session.role !== myMembership.role) setSession((current) => current ? { ...current, role: myMembership.role } : current);
+      if (myMembership.role !== "admin") return;
+      const [nextMembers, nextPolicies] = await Promise.all([
+        apiRequest<typeof members>(session, "/members"),
+        apiRequest<typeof policyRecords>(session, "/policies"),
+      ]);
+      setMembers(nextMembers);
+      setPolicyRecords(nextPolicies);
+    } catch { /* A failed membership lookup does not grant management controls. */ }
+  }, [session]);
+
+  // This effect loads tenant admin data after Cognito session hydration.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { void refreshAdminData(); }, [refreshAdminData]);
+
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem(SESSION_KEY);
@@ -174,12 +250,25 @@ export default function Workbench() {
         // Hydrate the client-only local session after the server-rendered shell mounts.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         if (parsed.tenantId && parsed.userId) setSession(parsed);
+        else if (parsed.tenantId && parsed.email) {
+          void currentAccessToken().then((accessToken) => {
+            if (accessToken) setSession({ ...parsed, accessToken });
+            else sessionStorage.removeItem(SESSION_KEY);
+          });
+        }
       }
     } catch {
       sessionStorage.removeItem(SESSION_KEY);
     }
     setSessionReady(true);
   }, []);
+
+  useEffect(() => {
+    if (session?.accessToken && session.email) {
+      const { tenantId: activeTenantId, email: activeEmail, role } = session;
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ tenantId: activeTenantId, email: activeEmail, role }));
+    }
+  }, [session]);
 
   const refreshWorkspace = useCallback(
     async (showLoading = false) => {
@@ -280,20 +369,27 @@ export default function Workbench() {
           EXTRACTION_FIELDS.map(([key]) => [key, values[key] ?? ""]),
         ),
       );
-      setInvoiceLines((previous) => {
-        if (previous.length) return previous;
-        const subtotal = values.subtotal ?? "";
-        return [
-          {
-            line_number: 1,
-            item_code: "",
-            description: values.vendor_name || "Invoice line item",
-            quantity: "1",
-            unit_price: subtotal,
-            amount: subtotal,
-          },
-        ];
-      });
+      const extractedLines = parseLineItems(values.line_items);
+      setProcurementLines(extractedLines);
+      setInvoiceLines(
+        extractedLines.length
+          ? extractedLines.map((line, index) => ({
+              line_number: index + 1,
+              item_code: "",
+              description: line.description,
+              quantity: line.quantity,
+              unit_price: line.unit_price,
+              amount: line.amount,
+            }))
+          : [{
+              line_number: 1,
+              item_code: "",
+              description: values.vendor_name || "Invoice line item",
+              quantity: "1",
+              unit_price: values.subtotal ?? "",
+              amount: values.subtotal ?? "",
+            }],
+      );
       setDetailLoading(false);
     };
     void load().catch((error: unknown) => {
@@ -312,6 +408,13 @@ export default function Workbench() {
   const selectedPo =
     purchaseOrders.find((order) => order.id === selectedPoId) ??
     purchaseOrders.find((order) => order.number === detail.extraction?.effective_data?.purchase_order_number);
+  const updateProcurementLine = (index: number, field: keyof ProcurementDraftLine, value: string) => {
+    setProcurementLines((current) => current.map((line, row) => row === index ? { ...line, [field]: value } : line));
+  };
+  const addProcurementLine = () => setProcurementLines((current) => [
+    ...current,
+    { description: "", quantity: "", unit_price: "", amount: "", received_quantity: "", purchase_order_line_id: "" },
+  ]);
   const reviewState = detail.review?.state ?? "awaiting_analysis";
   const latestAnalysis = detail.analyses[0] ?? null;
   const extractionValues = detail.extraction?.effective_data ?? {};
@@ -335,7 +438,111 @@ export default function Workbench() {
     setSession(nextSession);
   };
 
+  const signInCognito = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setGlobalError("");
+    try {
+      const result = await authenticate(email.trim(), password);
+      const token = result.getAccessToken().getJwtToken();
+      const workspaces = await apiRequestGlobal<typeof availableWorkspaces>(token, "/workspaces");
+      setPendingAccessToken(token);
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ email: email.trim() }));
+      setAvailableWorkspaces(workspaces);
+      if (workspaces.length === 0) setAuthMode("workspace");
+      else if (workspaces.length === 1) setSession({ tenantId: workspaces[0].id, role: workspaces[0].role, email: email.trim(), accessToken: token });
+      else setAuthMode("select-workspace");
+    } catch (error) {
+      if (error instanceof Error && error.message === "NEW_PASSWORD_REQUIRED") {
+        setAuthMode("new-password");
+        setGlobalError("Set a new password to finish accepting your invitation.");
+      } else setGlobalError(errorMessage(error));
+    }
+  };
+
+  const completeInviteSignin = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      const result = await authenticate(email.trim(), password, newPassword);
+      const token = result.getAccessToken().getJwtToken();
+      const workspaces = await apiRequestGlobal<typeof availableWorkspaces>(token, "/workspaces");
+      setPendingAccessToken(token);
+      setAvailableWorkspaces(workspaces);
+      if (workspaces.length === 1) setSession({ tenantId: workspaces[0].id, role: workspaces[0].role, email: email.trim(), accessToken: token });
+      else if (workspaces.length > 1) setAuthMode("select-workspace");
+      else setGlobalError("Your invitation was accepted, but the workspace membership has not been provisioned.");
+    } catch (error) { setGlobalError(errorMessage(error)); }
+  };
+
+  const createWorkspace = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      const workspace = await apiRequestGlobal<{ id: string; role: string }>(pendingAccessToken, "/workspaces", { method: "POST", body: JSON.stringify({ name: workspaceName.trim(), slug: workspaceName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") }) });
+      setSession({ tenantId: workspace.id, role: workspace.role, email, accessToken: pendingAccessToken });
+    } catch (error) { setGlobalError(errorMessage(error)); }
+  };
+
+  const submitSignup = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try { await register(email.trim(), password); setAuthMode("confirm"); setGlobalError(""); }
+    catch (error) { setGlobalError(errorMessage(error)); }
+  };
+
+  const submitConfirmation = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try { await confirmRegistration(email.trim(), confirmationCode.trim()); setAuthMode("signin"); setGlobalError("Email confirmed. Sign in to create your workspace."); }
+    catch (error) { setGlobalError(errorMessage(error)); }
+  };
+
+  const selectWorkspace = (workspace: (typeof availableWorkspaces)[number]) => {
+    setSession({ tenantId: workspace.id, role: workspace.role, email, accessToken: pendingAccessToken });
+  };
+
+  const inviteWorkspaceMember = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!session) return;
+    await apiRequest(session, "/members/invitations", { method: "POST", body: JSON.stringify({ email: memberEmail, role: memberRole }) });
+    setMemberEmail("");
+    await refreshAdminData();
+  };
+
+  const updateWorkspaceMember = async (member: (typeof members)[number], role: string) => {
+    if (!session) return;
+    await apiRequest(session, `/members/${member.user_id}`, { method: "PATCH", body: JSON.stringify({ role }) });
+    await refreshAdminData();
+  };
+
+  const removeWorkspaceMember = async (member: (typeof members)[number]) => {
+    if (!session) return;
+    await apiRequest(session, `/members/${member.user_id}`, { method: "DELETE" });
+    await refreshAdminData();
+  };
+
+  const previewPolicyFile = async () => {
+    if (!session || !policyFile) return;
+    const form = new FormData();
+    form.set("file", policyFile);
+    const preview = await apiRequest(session, "/policies/upload-preview", { method: "POST", body: form }) as { content: string; filename: string; media_type: string; source_object_key: string };
+    setPolicyContent(preview.content);
+    setPolicySource({ key: preview.source_object_key, filename: preview.filename, mediaType: preview.media_type });
+    setPolicyTitle(preview.filename.replace(/\.[^.]+$/, ""));
+    setPolicyKey(preview.filename.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
+  };
+
+  const createPolicyDraft = async () => {
+    if (!session || !policySource) return;
+    await apiRequest(session, "/policies", { method: "POST", body: JSON.stringify({ policy_key: policyKey, title: policyTitle, content: policyContent, effective_from: policyEffectiveFrom, source_reference: policySource.filename, source_object_key: policySource.key, source_filename: policySource.filename, source_media_type: policySource.mediaType }) });
+    setPolicyFile(null); setPolicySource(null); setPolicyContent("");
+    await refreshAdminData();
+  };
+
+  const approvePolicy = async (policyId: string) => {
+    if (!session) return;
+    await apiRequest(session, `/policies/${policyId}/approve`, { method: "POST" });
+    await refreshAdminData();
+  };
+
   const signOut = () => {
+    if (session?.accessToken) signOutCognito();
     sessionStorage.removeItem(SESSION_KEY);
     setSession(null);
     setSelectedDocumentId("");
@@ -382,7 +589,7 @@ export default function Workbench() {
     setSelectedCaseId(invoiceCase.id);
     setSelectedDocumentId("");
     setShowCaseComposer(false);
-    setNotice("Invoice case created. Upload its invoice to begin processing.");
+    setNotice("Procurement case created. Upload its PO when available to begin the workflow.");
   };
 
   const uploadInvoice = async () => {
@@ -401,25 +608,82 @@ export default function Workbench() {
         filename: uploadFile.name,
         media_type: mediaType,
         byte_size: uploadFile.size,
+        document_type: uploadType,
       }),
     });
-    const uploaded = await fetch(target.upload_url, {
-      method: "PUT",
-      headers: target.required_headers,
-      body: uploadFile,
-    });
-    if (!uploaded.ok) throw new Error("The private document upload did not complete.");
+    let uploaded: Response;
+    try {
+      uploaded = await fetch(target.upload_url, {
+        method: "PUT",
+        headers: target.required_headers,
+        body: uploadFile,
+      });
+    } catch {
+      throw new Error("Could not reach private file storage. Check the app's S3 CORS origin and your connection, then retry.");
+    }
+    if (!uploaded.ok) throw new Error(`Private file storage rejected the upload (HTTP ${uploaded.status}). Retry or contact your administrator.`);
     await apiRequest(session, `/documents/${target.document_id}/complete`, { method: "POST" });
     setUploadFile(null);
     setSelectedDocumentId(target.document_id);
-    setNotice("Invoice uploaded. OCR and redaction are running in the background.");
+    setNotice(`${uploadType === "invoice" ? "Invoice" : uploadType === "purchase_order" ? "Purchase order" : "Goods receipt"} uploaded. OCR is running; verify extracted details before saving procurement evidence.`);
     await refreshWorkspace();
+  };
+
+  const saveVerifiedProcurement = async () => {
+    if (!session || !selectedDocument || !detail.extraction || !selectedCase) return;
+    const values = fieldEdits;
+    if (values.document_type !== selectedDocument.document_type) {
+      throw new Error("The OCR document type does not match the selected upload type. Check the source or select the correct type.");
+    }
+    await saveCorrections();
+    const parseDate = (value: string) => {
+      const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(value.trim());
+      return match ? `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}` : value || null;
+    };
+    if (selectedDocument.document_type === "purchase_order") {
+      const vendor = (selectedCase.vendor_id || caseVendorId)
+        ? vendors.find((item) => item.id === (selectedCase.vendor_id || caseVendorId))
+        : vendors.find((item) => item.gstin && item.gstin === values.vendor_gstin) ?? vendors.find((item) => item.name.toLowerCase() === (values.vendor_name ?? "").toLowerCase());
+      if (!vendor) throw new Error("Add or link the supplier to this case before saving the verified PO.");
+      const lines = procurementLines.map((line, index) => {
+        const quantity = Number(line.quantity);
+        const unitPrice = Number(line.unit_price);
+        const amount = Number(line.amount || (quantity * unitPrice).toFixed(2));
+        if (!line.description.trim() || quantity <= 0 || unitPrice < 0 || amount < 0) {
+          throw new Error(`Verify description, quantity and unit price for PO line ${index + 1}.`);
+        }
+        return { line_number: index + 1, description: line.description.trim(), quantity: line.quantity, unit_price: line.unit_price, amount: line.amount || (quantity * unitPrice).toFixed(2) };
+      });
+      if (!values.document_number || !lines.length) throw new Error("Verify the PO number and add at least one line item.");
+      const order = await apiRequest<PurchaseOrder>(session, "/purchase-orders", { method: "POST", body: JSON.stringify({ number: values.document_number, vendor_id: vendor.id, case_id: selectedCase.id, order_date: parseDate(values.document_date ?? ""), lines }) });
+      setSelectedPoId(order.id);
+      await refreshWorkspace();
+      setNotice(`Verified PO ${order.number} saved. Upload its GRN when goods are received.`);
+    } else if (selectedDocument.document_type === "goods_receipt") {
+      const order = purchaseOrders.find((item) => item.number.toLowerCase() === (values.purchase_order_number ?? "").toLowerCase());
+      if (!order) throw new Error("The extracted PO number does not match a saved PO. Upload and verify that PO first.");
+      const lines = procurementLines.map((item, index) => {
+        const match = order.lines.find((line) => line.id === item.purchase_order_line_id)
+          ?? order.lines.find((line) => line.description.toLowerCase() === item.description.toLowerCase());
+        const received = Number(item.received_quantity || item.quantity);
+        if (!match || received <= 0) throw new Error(`Match GRN line ${index + 1} to a PO line and verify received quantity.`);
+        return { purchase_order_line_id: match.id, received_quantity: item.received_quantity || item.quantity };
+      });
+      if (!values.document_number || !lines.length) throw new Error("Verify the GRN number and add at least one received line.");
+      await apiRequest(session, `/purchase-orders/${order.id}/goods-receipts`, { method: "POST", body: JSON.stringify({ number: values.document_number, receipt_date: parseDate(values.document_date ?? ""), lines }) });
+      setSelectedPoId(order.id);
+      await refreshWorkspace();
+      setNotice(`Verified GRN ${values.document_number} saved against PO ${order.number}.`);
+    }
   };
 
   const saveCorrections = async () => {
     if (!session || !selectedDocumentId || !detail.extraction) return;
     const original = detail.extraction.effective_data ?? {};
-    const changed = EXTRACTION_FIELDS.filter(([key]) => (fieldEdits[key] ?? "") !== (original[key] ?? ""));
+    const lineItemsValue = selectedDocument?.document_type === "invoice"
+      ? JSON.stringify(invoiceLines.map(({ description, quantity, unit_price, amount, item_code }) => ({ description, quantity, unit_price, amount, item_code: item_code || null })))
+      : JSON.stringify(procurementLines.map((line) => ({ description: line.description, quantity: line.quantity, unit_price: line.unit_price || null, amount: line.amount || null, received_quantity: line.received_quantity || null, purchase_order_line_id: line.purchase_order_line_id || null })));
+    const changed = EXTRACTION_FIELDS.filter(([key]) => key === "line_items" ? lineItemsValue !== (original[key] ?? "[]") : (fieldEdits[key] ?? "") !== (original[key] ?? ""));
     if (!changed.length) {
       setNotice("All extracted fields already match the saved values.");
       return;
@@ -427,7 +691,7 @@ export default function Workbench() {
     for (const [field] of changed) {
       await apiRequest(session, `/documents/${selectedDocumentId}/extractions/${detail.extraction.id}/corrections/${field}`, {
         method: "POST",
-        body: JSON.stringify({ value: fieldEdits[field] || null }),
+        body: JSON.stringify({ value: field === "line_items" ? lineItemsValue : fieldEdits[field] || null }),
       });
     }
     setNotice(`${changed.length} correction${changed.length === 1 ? "" : "s"} saved. Rerun checks before analysis.`);
@@ -584,16 +848,34 @@ export default function Workbench() {
         </div>
         <div className="login-panel">
           <div className="login-form-wrap">
-            <Badge tone="blue">LOCAL DEVELOPMENT</Badge>
-            <h2>Sign in to your workspace</h2>
-            <p className="muted">Use an existing local user and tenant UUID provisioned in your database.</p>
-            {globalError && <div className="alert alert-error" role="alert">{globalError}</div>}
-            <form className="form-stack" onSubmit={signIn}>
-              <label className="field"><span>Tenant ID</span><input required autoComplete="off" placeholder="00000000-0000-4000-8000-000000000001" value={tenantId} onChange={(event) => setTenantId(event.target.value)} /></label>
-              <label className="field"><span>User ID</span><input required autoComplete="off" placeholder="00000000-0000-4000-8000-000000000002" value={userId} onChange={(event) => setUserId(event.target.value)} /></label>
-              <button className="button button-primary button-full" type="submit">Open workspace <Icon name="arrow" size={16} /></button>
-            </form>
-            <div className="auth-note"><Icon name="shield" size={16} /><span>This local sign-in uses the backend’s development bearer credential. Production Cognito login is not configured in this local MVP.</span></div>
+            {process.env.NEXT_PUBLIC_COGNITO_CLIENT_ID ? <>
+              <Badge tone="green">SECURE SIGN IN</Badge>
+              {authMode === "workspace" ? <>
+                <h2>Create your workspace</h2><p className="muted">Your verified account will become the first workspace admin.</p>
+                {globalError && <div className="alert alert-error" role="alert">{globalError}</div>}
+                <form className="form-stack" onSubmit={createWorkspace}><label className="field"><span>Company or workspace name</span><input required minLength={2} value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} /></label><button className="button button-primary button-full" type="submit">Create workspace</button></form>
+              </> : authMode === "select-workspace" ? <>
+                <h2>Choose a workspace</h2><div className="form-stack">{availableWorkspaces.map((workspace) => <button key={workspace.id} className="button button-secondary button-full" type="button" onClick={() => selectWorkspace(workspace)}>{workspace.name} · {workspace.role}</button>)}</div>
+              </> : authMode === "confirm" ? <>
+                <h2>Verify your email</h2><p className="muted">Enter the confirmation code sent to {email}.</p>
+                {globalError && <div className="alert alert-error" role="alert">{globalError}</div>}
+                <form className="form-stack" onSubmit={submitConfirmation}><label className="field"><span>Email confirmation code</span><input required autoComplete="one-time-code" value={confirmationCode} onChange={(event) => setConfirmationCode(event.target.value)} /></label><button className="button button-primary button-full" type="submit">Confirm email</button></form>
+              </> : authMode === "new-password" ? <>
+                <h2>Finish your invitation</h2><p className="muted">Choose a permanent password for your account.</p>
+                {globalError && <div className="alert alert-error" role="alert">{globalError}</div>}
+                <form className="form-stack" onSubmit={completeInviteSignin}><label className="field"><span>Invitation email</span><input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="field"><span>Temporary password</span><input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label><label className="field"><span>New password</span><input required minLength={12} type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /></label><button className="button button-primary button-full" type="submit">Set password and sign in</button></form>
+              </> : <>
+                <h2>{authMode === "signup" ? "Create your account" : "Sign in to FinGuard"}</h2>
+                <p className="muted">{authMode === "signup" ? "Verify your email, then create a workspace." : "Use your organization’s Cognito account."}</p>
+                {globalError && <div className="alert alert-error" role="alert">{globalError}</div>}
+                <form className="form-stack" onSubmit={authMode === "signup" ? submitSignup : signInCognito}><label className="field"><span>Email</span><input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="field"><span>Password</span><input required type="password" autoComplete={authMode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} minLength={12} /></label><button className="button button-primary button-full" type="submit">{authMode === "signup" ? "Create account" : "Sign in"}</button></form>
+                <button className="text-button" type="button" onClick={() => { setAuthMode(authMode === "signup" ? "signin" : "signup"); setGlobalError(""); }}>{authMode === "signup" ? "Already registered? Sign in" : "New to FinGuard? Create an account"}</button>
+              </>}
+            </> : <>
+              <Badge tone="blue">LOCAL DEVELOPMENT</Badge><h2>Sign in to your workspace</h2><p className="muted">Use an existing local user and tenant UUID provisioned in your database.</p>
+              {globalError && <div className="alert alert-error" role="alert">{globalError}</div>}
+              <form className="form-stack" onSubmit={signIn}><label className="field"><span>Tenant ID</span><input required autoComplete="off" placeholder="00000000-0000-4000-8000-000000000001" value={tenantId} onChange={(event) => setTenantId(event.target.value)} /></label><label className="field"><span>User ID</span><input required autoComplete="off" placeholder="00000000-0000-4000-8000-000000000002" value={userId} onChange={(event) => setUserId(event.target.value)} /></label><button className="button button-primary button-full" type="submit">Open workspace <Icon name="arrow" size={16} /></button></form>
+            </>}
           </div>
           <span className="login-copyright">FinGuard · Private by design</span>
         </div>
@@ -641,8 +923,8 @@ export default function Workbench() {
         <div className="sidebar-bottom">
           <div className="stack-indicator"><span className="online-dot" /><span>Local services connected</span></div>
           <button className="account-button" onClick={signOut} type="button">
-            <span className="avatar">{session.userId.slice(0, 1).toUpperCase()}</span>
-            <span className="account-copy"><strong>Local user</strong><small>{shortId(session.userId)}</small></span>
+            <span className="avatar">{(session.email ?? session.userId ?? "U").slice(0, 1).toUpperCase()}</span>
+            <span className="account-copy"><strong>{session.email ?? "Local user"}</strong><small>{session.role ?? (session.userId ? shortId(session.userId) : "Workspace member")}</small></span>
             <Icon name="settings" size={16} />
           </button>
         </div>
@@ -651,7 +933,7 @@ export default function Workbench() {
       <section className="main-column" id="overview">
         <header className="topbar">
           <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><strong>Overview</strong></div>
-          <div className="topbar-right"><span className="tenant-chip"><span className="tenant-dot" />Tenant <b>{shortId(session.tenantId)}</b></span><button className="button button-primary button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />New invoice</button></div>
+          <div className="topbar-right"><span className="tenant-chip"><span className="tenant-dot" />Tenant <b>{shortId(session.tenantId)}</b></span><button className="button button-primary button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />New case</button></div>
         </header>
 
         <div className="page-content">
@@ -666,7 +948,7 @@ export default function Workbench() {
           {workspaceError && <div className="alert alert-error" role="alert">{workspaceError}</div>}
 
           <div className="metrics-grid">
-            <Metric label="Invoice cases" value={currentCounts.cases} note="Tenant workspace" icon="grid" tone="violet" />
+            <Metric label="Procurement cases" value={currentCounts.cases} note="PO → GRN → invoice" icon="grid" tone="violet" />
             <Metric label="Documents" value={currentCounts.documents} note="All supported files" icon="file" tone="blue" />
             <Metric label="Processing" value={currentCounts.processing} note="Waiting for OCR" icon="clock" tone="amber" />
             <Metric label="Awaiting review" value={currentCounts.reviews} note="Human decision required" icon="shield" tone="green" />
@@ -674,10 +956,10 @@ export default function Workbench() {
 
           {showCaseComposer && (
             <section className="composer-card" aria-labelledby="new-case-title">
-              <div className="composer-heading"><div><span className="eyebrow">START A WORKFLOW</span><h2 id="new-case-title">Create invoice case</h2></div><button className="icon-button" aria-label="Close" onClick={() => setShowCaseComposer(false)}>×</button></div>
+              <div className="composer-heading"><div><span className="eyebrow">START A WORKFLOW</span><h2 id="new-case-title">Create procurement case</h2><p>Open the case when the PO is available. Add documents as the transaction progresses.</p></div><button className="icon-button" aria-label="Close" onClick={() => setShowCaseComposer(false)}>×</button></div>
               <div className="composer-grid">
-                <label className="field"><span>Supplier</span><select value={caseVendorId} onChange={(event) => setCaseVendorId(event.target.value)}><option value="">Select a supplier</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}{vendor.gstin ? ` · ${vendor.gstin}` : ""}</option>)}</select></label>
-                <div className="inline-action"><button className="text-button" type="button" onClick={() => setShowVendorComposer((value) => !value)}><Icon name="plus" size={15} />Add supplier</button><button className="button button-primary" type="button" disabled={!caseVendorId || !!busy} onClick={() => void runAction("case", createCase)}>Create case</button></div>
+                <label className="field"><span>Supplier <small>Optional; link after verifying the PO</small></span><select value={caseVendorId} onChange={(event) => setCaseVendorId(event.target.value)}><option value="">Select later</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}{vendor.gstin ? ` · ${vendor.gstin}` : ""}</option>)}</select></label>
+                <div className="inline-action"><button className="text-button" type="button" onClick={() => setShowVendorComposer((value) => !value)}><Icon name="plus" size={15} />Add supplier</button><button className="button button-primary" type="button" disabled={!!busy} onClick={() => void runAction("case", createCase)}>Create case</button></div>
               </div>
               {showVendorComposer && <div className="nested-form"><label className="field"><span>Supplier name</span><input value={vendorName} onChange={(event) => setVendorName(event.target.value)} placeholder="Example Industrial Supplies" /></label><label className="field"><span>GSTIN <small>Optional</small></span><input maxLength={15} value={vendorGstin} onChange={(event) => setVendorGstin(event.target.value.toUpperCase())} placeholder="27ABCDE1234F1Z5" /></label><button className="button button-secondary" type="button" disabled={!vendorName.trim() || !!busy} onClick={() => void runAction("vendor", addVendor)}>Save supplier</button></div>}
               {!vendors.length && <p className="inline-note">Add a supplier before creating an invoice case.</p>}
@@ -686,15 +968,15 @@ export default function Workbench() {
 
           <div className="content-grid">
             <section className="panel invoice-panel" id="invoices">
-              <div className="panel-heading"><div><h2>Recent invoices</h2><p>Choose an invoice to open its review workspace.</p></div><button className="button button-quiet button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />Add case</button></div>
-              {dashboardLoading && !documents.length ? <div className="empty-state"><span className="loading-ring" />Loading tenant records…</div> : documents.length === 0 ? <div className="empty-state"><span className="empty-icon"><Icon name="file" size={22} /></span><strong>No invoices yet</strong><span>Create a case and upload a PDF, JPG or PNG to begin.</span><button className="button button-primary button-sm" type="button" onClick={() => setShowCaseComposer(true)}><Icon name="plus" size={15} />Create first case</button></div> : <div className="table-wrap"><table><thead><tr><th>Invoice / supplier</th><th>Case status</th><th>Review</th><th>Uploaded</th><th></th></tr></thead><tbody>{documentRows.map((document) => {
+              <div className="panel-heading"><div><h2>Case documents</h2><p>Open a PO, GRN or invoice to verify its extracted fields.</p></div><button className="button button-quiet button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />Add case</button></div>
+              {dashboardLoading && !documents.length ? <div className="empty-state"><span className="loading-ring" />Loading tenant records…</div> : documents.length === 0 ? <div className="empty-state"><span className="empty-icon"><Icon name="file" size={22} /></span><strong>No case documents yet</strong><span>Create a procurement case and upload the PO to start.</span><button className="button button-primary button-sm" type="button" onClick={() => setShowCaseComposer(true)}><Icon name="plus" size={15} />Create first case</button></div> : <div className="table-wrap"><table><thead><tr><th>Document / supplier</th><th>Case status</th><th>Processing</th><th>Uploaded</th><th></th></tr></thead><tbody>{documentRows.map((document) => {
                 const invoiceCase = cases.find((item) => item.id === document.case_id);
                 const vendor = vendors.find((item) => item.id === invoiceCase?.vendor_id);
                 const review = reviews[document.id] ?? "awaiting_analysis";
-                return <tr key={document.id} className={selectedDocumentId === document.id ? "selected-row" : ""} onClick={() => { setSelectedCaseId(document.case_id); setSelectedDocumentId(document.id); setSelectedPoId(""); setInvoiceLines([]); }} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") { setSelectedCaseId(document.case_id); setSelectedDocumentId(document.id); } }}>
-                  <td><div className="invoice-cell"><span className="file-icon"><Icon name="file" size={17} /></span><span><strong>{fieldFromFilename(document.filename, "Invoice")}</strong><small>{vendor?.name ?? "Supplier not linked"}</small></span></div></td>
+                return <tr key={document.id} className={selectedDocumentId === document.id ? "selected-row" : ""} onClick={() => { setSelectedCaseId(document.case_id); setCaseVendorId(invoiceCase?.vendor_id ?? ""); setSelectedDocumentId(document.id); setSelectedPoId(""); setInvoiceLines([]); }} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") { setSelectedCaseId(document.case_id); setSelectedDocumentId(document.id); } }}>
+                  <td><div className="invoice-cell"><span className="file-icon"><Icon name="file" size={17} /></span><span><strong>{document.document_type === "purchase_order" ? "PO" : document.document_type === "goods_receipt" ? "GRN" : "Invoice"}: {fieldFromFilename(document.filename, "Document")}</strong><small>{vendor?.name ?? "Supplier not linked"}</small></span></div></td>
                   <td><Badge tone={statusTone(document.failure_code ? "failed" : document.status)}>{document.failure_code ? "Failed" : labelStatus(document.status)}</Badge></td>
-                  <td><Badge tone={statusTone(review)}>{labelStatus(review)}</Badge></td>
+                  <td><Badge tone={statusTone(document.document_type === "invoice" ? review : document.status === "stored" ? "needs_verification" : document.status)}>{document.document_type === "invoice" ? labelStatus(review) : document.status === "stored" ? "Needs verification" : labelStatus(document.status)}</Badge></td>
                   <td className="date-cell">{dateLabel(document.created_at)}</td>
                   <td><button className="row-action" type="button" aria-label={`Open ${document.filename}`}><Icon name="arrow" size={16} /></button></td>
                 </tr>;
@@ -710,37 +992,57 @@ export default function Workbench() {
               </div>
               <div className="control-foot"><span className="online-dot" />Backend authorization remains authoritative</div>
               <div className="upload-card">
-                <div className="upload-heading"><div><strong>Upload invoice</strong><small>PDF, JPG or PNG · up to 20 MiB</small></div></div>
+                <div className="upload-heading"><div><strong>Upload case document</strong><small>Recommended order: PO → GRN → invoice. Upload each as it arrives, then verify extracted details. PDF, JPG or PNG · up to 20 MiB</small></div></div>
                 <label className="field upload-case"><span>Invoice case</span><select value={selectedCaseId} onChange={(event) => setSelectedCaseId(event.target.value)}><option value="">Select case</option>{cases.map((invoiceCase) => <option key={invoiceCase.id} value={invoiceCase.id}>{shortId(invoiceCase.id)} · {vendors.find((vendor) => vendor.id === invoiceCase.vendor_id)?.name ?? "Unlinked supplier"}</option>)}</select></label>
-                <label className="upload-input"><Icon name="upload" size={15} /><span>{uploadFile?.name ?? "Choose a document"}</span><input type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)} /></label>
+                <label className="field"><span>Document type</span><select value={uploadType} onChange={(event) => setUploadType(event.target.value as typeof uploadType)}><option value="purchase_order">Purchase order</option><option value="goods_receipt">Goods receipt (GRN)</option><option value="invoice">Supplier invoice</option></select></label>
+                <label className="upload-input"><Icon name="upload" size={15} /><span>{uploadFile?.name ?? `Choose ${uploadType === "purchase_order" ? "PO" : uploadType === "goods_receipt" ? "GRN" : "invoice"} file`}</span><input type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)} /></label>
                 <div className="upload-actions"><button className="button button-primary button-sm" type="button" disabled={!uploadFile || !selectedCaseId || !!busy} onClick={() => void runAction("upload", uploadInvoice)}><Icon name="upload" size={14} />{busy === "upload" ? "Uploading…" : "Upload securely"}</button></div>
                 <a className="synthetic-link" href="/demo-invoice.pdf" download><Icon name="file" size={13} />Download synthetic demo invoice</a>
               </div>
             </aside>
           </div>
 
+          {session.role === "admin" && <section className="admin-grid" aria-label="Workspace administration">
+            <section className="panel admin-panel"><div className="panel-heading"><div><h2>Workspace members</h2><p>Invite users and manage tenant roles.</p></div></div>
+              <form className="member-invite" onSubmit={(event) => { event.preventDefault(); void runAction("member-invite", () => inviteWorkspaceMember(event)); }}><label className="field"><span>Email invitation</span><input required type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} /></label><label className="field"><span>Role</span><select value={memberRole} onChange={(event) => setMemberRole(event.target.value)}><option value="member">Member</option><option value="approver">Approver</option><option value="admin">Admin</option></select></label><button className="button button-primary" type="submit">Invite user</button></form>
+              <div className="member-list">{members.map((member) => <div className="member-row" key={member.user_id}><span>{member.email}</span><select aria-label={`Role for ${member.email}`} value={member.role} onChange={(event) => void runAction("member-role", () => updateWorkspaceMember(member, event.target.value))}><option value="member">Member</option><option value="approver">Approver</option><option value="admin">Admin</option></select><button className="button button-danger-outline button-sm" type="button" disabled={members.length === 1} onClick={() => void runAction("member-remove", () => removeWorkspaceMember(member))}>Remove</button></div>)}</div>
+            </section>
+            <section className="panel admin-panel"><div className="panel-heading"><div><h2>Policy library</h2><p>Upload a PDF or DOCX; review extracted text before saving a draft.</p></div></div>
+              <label className="upload-input"><Icon name="upload" size={15} /><span>{policyFile?.name ?? "Choose policy PDF or DOCX"}</span><input type="file" accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" onChange={(event) => { setPolicyFile(event.target.files?.[0] ?? null); setPolicySource(null); }} /></label>
+              <button className="button button-secondary button-sm" type="button" disabled={!policyFile || !!busy} onClick={() => void runAction("policy-preview", previewPolicyFile)}>Extract text preview</button>
+              {policySource && <div className="policy-editor"><label className="field"><span>Policy title</span><input value={policyTitle} onChange={(event) => setPolicyTitle(event.target.value)} /></label><label className="field"><span>Policy key</span><input value={policyKey} onChange={(event) => setPolicyKey(event.target.value)} /></label><label className="field"><span>Effective from</span><input type="date" value={policyEffectiveFrom} onChange={(event) => setPolicyEffectiveFrom(event.target.value)} /></label><label className="field"><span>Review and edit extracted content</span><textarea rows={8} value={policyContent} onChange={(event) => setPolicyContent(event.target.value)} /></label><button className="button button-primary" type="button" disabled={!policyContent.trim() || !!busy} onClick={() => void runAction("policy-create", createPolicyDraft)}>Save policy draft</button></div>}
+              <div className="policy-admin-list">{policyRecords.map((policy) => <div className="member-row" key={policy.id}><span>{policy.title} · v{policy.version} · {policy.status}</span>{policy.status === "draft" && <button className="button button-secondary button-sm" type="button" onClick={() => void runAction("policy-approve", () => approvePolicy(policy.id))}>Approve</button>}</div>)}</div>
+            </section>
+          </section>}
+
           {selectedDocument && <section className="review-workspace" id="reviews">
             <div className="review-header">
-              <div className="review-title"><button className="back-link" type="button" onClick={() => setSelectedDocumentId("")}>← All invoices</button><div className="review-document-title"><span className="file-icon large"><Icon name="file" size={18} /></span><div><span className="eyebrow">INVOICE REVIEW</span><h2>{fieldEdits.document_number || selectedDocument.filename}</h2><p>{selectedVendor?.name ?? "Supplier not linked"} <span>·</span> {money(fieldEdits.total_amount)}</p></div></div></div>
-              <div className="review-header-actions"><Badge tone={statusTone(reviewState)}>{labelStatus(reviewState)}</Badge>{detail.downloadUrl && <a className="button button-secondary button-sm" href={detail.downloadUrl} target="_blank" rel="noreferrer">View source file <Icon name="arrow" size={14} /></a>}</div>
+              <div className="review-title"><button className="back-link" type="button" onClick={() => setSelectedDocumentId("")}>← All case documents</button><div className="review-document-title"><span className="file-icon large"><Icon name="file" size={18} /></span><div><span className="eyebrow">{selectedDocument.document_type === "purchase_order" ? "PURCHASE ORDER REVIEW" : selectedDocument.document_type === "goods_receipt" ? "GOODS RECEIPT REVIEW" : "INVOICE REVIEW"}</span><h2>{fieldEdits.document_number || selectedDocument.filename}</h2><p>{selectedVendor?.name ?? fieldEdits.vendor_name ?? "Supplier not linked"} <span>·</span> {selectedDocument.document_type === "invoice" ? money(fieldEdits.total_amount) : "Verify extracted details"}</p></div></div></div>
+              <div className="review-header-actions"><Badge tone={statusTone(selectedDocument.document_type === "invoice" ? reviewState : detail.extraction?.status === "succeeded" ? "needs_verification" : selectedDocument.status)}>{selectedDocument.document_type === "invoice" ? labelStatus(reviewState) : detail.extraction?.status === "succeeded" ? "Needs verification" : labelStatus(selectedDocument.status)}</Badge>{detail.downloadUrl && <a className="button button-secondary button-sm" href={detail.downloadUrl} target="_blank" rel="noreferrer">View source file <Icon name="arrow" size={14} /></a>}</div>
             </div>
 
-            <div className="step-strip">
+            {selectedDocument.document_type === "invoice" ? <div className="step-strip">
               <Stage label="Upload" done={selectedDocument.status === "stored" || selectedDocument.status === "queued"} active={["uploaded", "queued"].includes(selectedDocument.status)} number="01" />
               <Stage label="Extract" done={detail.extraction?.status === "succeeded"} active={selectedDocument.status === "queued"} number="02" />
               <Stage label="Validate" done={!!detail.validation} active={!!detail.extraction && !detail.validation} number="03" />
               <Stage label="Reconcile" done={!!detail.reconciliation} active={!!detail.validation && !detail.reconciliation} number="04" />
               <Stage label="Human review" done={reviewState === "approved" || reviewState === "rejected"} active={reviewState === "pending"} number="05" />
-            </div>
+            </div> : <div className="step-strip"><Stage label="Upload" done={selectedDocument.status === "stored" || selectedDocument.status === "queued"} active={selectedDocument.status === "queued"} number="01" /><Stage label="OCR extract" done={detail.extraction?.status === "succeeded"} active={selectedDocument.status === "queued"} number="02" /><Stage label="Verify and save evidence" done={false} active={detail.extraction?.status === "succeeded"} number="03" /></div>}
 
             {detailLoading ? <div className="empty-state detail-loading"><span className="loading-ring" />Loading invoice evidence…</div> : selectedDocument.failure_code ? <div className="alert alert-error">Processing failed: {selectedDocument.failure_code}. Check the worker and retry after resolving the issue.</div> : selectedDocument.status !== "stored" ? <div className="processing-card"><span className="loading-ring" /><div><strong>Secure processing in progress</strong><p>The worker is checking the uploaded file, extracting fields and redacting OCR text. This panel refreshes automatically.</p><Badge tone={statusTone(selectedDocument.status)}>{labelStatus(selectedDocument.status)}</Badge></div></div> : !detail.extraction ? <div className="alert alert-warning">The document is stored, but no extraction run is available yet. Refresh in a moment or check worker logs.</div> : <div className="review-grid">
               <div className="review-main">
                 <section className="panel evidence-panel">
-                  <div className="section-heading"><div><span className="section-kicker">01 · SOURCE REVIEW</span><h3>Extracted invoice fields</h3><p>Check the values against the original document. Corrections are recorded as history.</p></div><Badge tone={statusTone(detail.extraction.status)}>{labelStatus(detail.extraction.status)}</Badge></div>
-                  <div className="field-grid">{EXTRACTION_FIELDS.map(([key, label]) => <label className="field" key={key}><span>{label}{detail.extraction?.field_confidence?.[key] != null && <small>{detail.extraction.field_confidence[key]?.toFixed(0)}% confidence</small>}</span><input value={fieldEdits[key] ?? ""} onChange={(event) => setFieldEdits((values) => ({ ...values, [key]: event.target.value }))} /></label>)}</div>
-                  <div className="section-actions"><span className="inline-note">Original OCR and uploaded file stay unchanged.</span><button className="button button-secondary" type="button" disabled={!!busy} onClick={() => void runAction("corrections", saveCorrections)}>{busy === "corrections" ? "Saving…" : "Save corrections"}</button></div>
+                  <div className="section-heading"><div><span className="section-kicker">01 · SOURCE REVIEW</span><h3>Extracted {selectedDocument.document_type === "purchase_order" ? "PO" : selectedDocument.document_type === "goods_receipt" ? "GRN" : "invoice"} fields</h3><p>Verify values against the original. Saving procurement evidence records your corrections first.</p></div><Badge tone={statusTone(detail.extraction.status)}>{labelStatus(detail.extraction.status)}</Badge></div>
+                  {selectedDocument.document_type === "purchase_order" && !selectedCase?.vendor_id && <label className="field"><span>Link supplier to this case</span><select value={caseVendorId} onChange={(event) => setCaseVendorId(event.target.value)}><option value="">Select supplier</option>{vendors.map((vendor) => <option key={vendor.id} value={vendor.id}>{vendor.name}{vendor.gstin ? ` · ${vendor.gstin}` : ""}</option>)}</select></label>}
+                  <div className="field-grid">{EXTRACTION_FIELDS.filter(([key]) => !["line_items", "line_description", "quantity", "unit_price", "received_quantity"].includes(key) && (selectedDocument.document_type === "invoice" || (PROCUREMENT_FIELDS[selectedDocument.document_type]?.some((field) => field === key) ?? false))).map(([key, label]) => <label className="field" key={key}><span>{label}{detail.extraction?.field_confidence?.[key] != null && <small>{detail.extraction.field_confidence[key]?.toFixed(0)}% confidence</small>}</span>{key === "document_type" ? <select value={fieldEdits[key] ?? selectedDocument.document_type} onChange={(event) => setFieldEdits((values) => ({ ...values, [key]: event.target.value }))}><option value="purchase_order">Purchase order</option><option value="goods_receipt">Goods receipt (GRN)</option><option value="invoice">Supplier invoice</option></select> : <input value={fieldEdits[key] ?? ""} onChange={(event) => setFieldEdits((values) => ({ ...values, [key]: event.target.value }))} />}</label>)}</div>
+                  {selectedDocument.document_type !== "invoice" && <div className="procurement-line-editor"><div className="line-editor-heading"><div><strong>Extracted line items</strong><small>Review every row from the document; edits are retained with the extraction.</small></div><button className="text-button" type="button" onClick={addProcurementLine}><Icon name="plus" size={14} />Add line</button></div>
+                    {selectedDocument.document_type === "goods_receipt" && !selectedPo && <div className="alert alert-warning">Upload and verify the referenced PO first so GRN rows can be matched to PO lines.</div>}
+                    {procurementLines.map((line, index) => <div className="line-row procurement-review-row" key={`procurement-${index}`}><span className="line-number">{String(index + 1).padStart(2, "0")}</span><input aria-label={`Line ${index + 1} description`} placeholder="Description" value={line.description} onChange={(event) => updateProcurementLine(index, "description", event.target.value)} />{selectedDocument.document_type === "purchase_order" ? <><input aria-label={`Line ${index + 1} quantity`} inputMode="decimal" placeholder="Quantity" value={line.quantity} onChange={(event) => updateProcurementLine(index, "quantity", event.target.value)} /><input aria-label={`Line ${index + 1} unit price`} inputMode="decimal" placeholder="Unit price" value={line.unit_price} onChange={(event) => updateProcurementLine(index, "unit_price", event.target.value)} /><input aria-label={`Line ${index + 1} amount`} inputMode="decimal" placeholder="Amount" value={line.amount} onChange={(event) => updateProcurementLine(index, "amount", event.target.value)} /></> : <><select aria-label={`Match GRN line ${index + 1} to a PO line`} value={line.purchase_order_line_id || selectedPo?.lines.find((poLine) => poLine.description.toLowerCase() === line.description.toLowerCase())?.id || ""} onChange={(event) => updateProcurementLine(index, "purchase_order_line_id", event.target.value)}><option value="">Match PO line</option>{selectedPo?.lines.map((poLine) => <option key={poLine.id} value={poLine.id}>{poLine.description}</option>)}</select><input aria-label={`Line ${index + 1} received quantity`} inputMode="decimal" placeholder="Received qty" value={line.received_quantity} onChange={(event) => updateProcurementLine(index, "received_quantity", event.target.value)} /></>}{procurementLines.length > 1 && <button className="text-button" type="button" aria-label={`Remove line ${index + 1}`} onClick={() => setProcurementLines((current) => current.filter((_, row) => row !== index))}>Remove</button>}</div>)}
+                  </div>}
+                  <div className="section-actions"><span className="inline-note">Original OCR and uploaded file stay unchanged.</span>{selectedDocument.document_type === "invoice" ? <button className="button button-secondary" type="button" disabled={!!busy} onClick={() => void runAction("corrections", saveCorrections)}>{busy === "corrections" ? "Saving…" : "Save corrections"}</button> : <button className="button button-primary" type="button" disabled={!!busy} onClick={() => void runAction("procurement-save", saveVerifiedProcurement)}>{busy === "procurement-save" ? "Saving…" : `Verify and save ${selectedDocument.document_type === "purchase_order" ? "PO" : "GRN"}`}</button>}</div>
                 </section>
 
+                {selectedDocument.document_type === "invoice" && <>
                 <section className="panel evidence-panel">
                   <div className="section-heading"><div><span className="section-kicker">02 · DETERMINISTIC CHECKS</span><h3>Validation and reconciliation</h3><p>Python rules own the result. Findings include their evidence snapshots.</p></div>{detail.validation && <Badge tone={statusTone(detail.validation.status)}>{labelStatus(detail.validation.status)}</Badge>}</div>
                   <div className="action-bar"><div><strong>Invoice validation</strong><small>GSTIN structure, vendor, duplicate and arithmetic checks</small></div><button className="button button-secondary button-sm" type="button" disabled={!!busy} onClick={() => void runLatestValidation()}>{busy === "validation" ? "Running…" : detail.validation ? "Rerun validation" : "Run validation"}</button></div>
@@ -773,13 +1075,13 @@ export default function Workbench() {
                   <div className="section-heading"><div><span className="section-kicker">04 · HUMAN DECISION</span><h3>Approval gate</h3><p>Only a separate approver can make a final decision for this analysis.</p></div><Badge tone={statusTone(reviewState)}>{labelStatus(reviewState)}</Badge></div>
                   {reviewState === "approved" || reviewState === "rejected" ? <div className={`decision-result ${reviewState}`}><span className="decision-icon"><Icon name={reviewState === "approved" ? "check" : "file"} /></span><div><strong>Invoice {reviewState}</strong><p>{String(detail.review?.decision?.details.reason ?? "Decision recorded.")}</p><small>Recorded by {detail.review?.decision ? shortId(detail.review.decision.actor_id) : "—"} · {dateLabel(detail.review?.decision?.created_at)}</small></div></div> : reviewState === "reanalysis_required" ? <div className="alert alert-warning">Evidence changed after the last report. Rerun validation, reconciliation and analysis; the earlier decision remains in history but no longer applies to current evidence.</div> : reviewState === "pending" ? <div className="decision-form"><div className="approval-context"><Icon name="shield" size={17} /><span>Backend permissions are checked when you submit. The analysis requester and case creator cannot approve their own work.</span></div><label className="field"><span>Decision reason</span><textarea rows={2} minLength={3} maxLength={2000} required placeholder="Explain the evidence behind your decision." value={decisionReason} onChange={(event) => setDecisionReason(event.target.value)} /></label><div className="decision-buttons"><button className="button button-danger-outline" type="button" disabled={!!busy || decisionReason.trim().length < 3} onClick={() => void runAction("decision", () => submitDecision("reject"))}>Reject invoice</button><button className="button button-success" type="button" disabled={!!busy || decisionReason.trim().length < 3} onClick={() => void runAction("decision", () => submitDecision("approve"))}><Icon name="check" size={16} />Approve invoice</button></div><p className="no-payment-note"><Icon name="shield" size={14} />Approval records a decision only. FinGuard does not execute payments.</p></div> : <div className="empty-inline"><span className="empty-icon small"><Icon name="clock" size={18} /></span><div><strong>{reviewState === "analysis_failed" ? "Analysis needs attention" : "Ready for analysis"}</strong><p>{reviewState === "analysis_failed" ? "The latest run failed. Correct inputs or retry analysis before requesting approval." : "Complete validation, reconciliation and report generation to send this invoice for review."}</p></div></div>}
                 </section>
+                </>}
               </div>
-
-              <aside className="review-aside">
+              {selectedDocument.document_type === "invoice" && <aside className="review-aside">
                 <section className="panel meta-panel"><div className="panel-heading compact"><div><h3>Invoice record</h3><p>Tenant-scoped source data</p></div></div><dl className="meta-list"><div><dt>Supplier</dt><dd>{selectedVendor?.name ?? fieldEdits.vendor_name ?? "—"}</dd></div><div><dt>GSTIN</dt><dd className="mono">{fieldEdits.vendor_gstin || selectedVendor?.gstin || "—"}</dd></div><div><dt>Invoice date</dt><dd>{fieldEdits.document_date || "—"}</dd></div><div><dt>PO reference</dt><dd>{fieldEdits.purchase_order_number || "—"}</dd></div><div><dt>Currency</dt><dd>{fieldEdits.currency || "INR"}</dd></div><div className="meta-total"><dt>Total amount</dt><dd>{money(fieldEdits.total_amount)}</dd></div></dl></section>
                 <section className="panel meta-panel"><div className="panel-heading compact"><div><h3>Run history</h3><p>Each source version stays traceable</p></div><span className="history-count">{detail.analyses.length}</span></div>{detail.analyses.length ? <div className="history-list">{detail.analyses.map((analysis) => <div className="history-row" key={analysis.id}><span className={`history-dot ${analysis.id === latestAnalysis?.id ? "current" : ""}`} /><div><strong>{analysis.id === latestAnalysis?.id ? "Current analysis" : "Previous analysis"}</strong><small>{analysis.provider} · {analysis.model}</small></div><Badge tone={statusTone(analysis.status)}>{labelStatus(analysis.status)}</Badge></div>)}</div> : <div className="small-empty">No analysis runs yet.</div>}</section>
                 <section className="panel meta-panel audit-panel"><div className="panel-heading compact"><div><h3>Audit history</h3><p>Append-only event sequence</p></div><span className="history-count">{detail.audit.length}</span></div>{detail.audit.length ? <div className="audit-list">{detail.audit.slice().reverse().map((event) => <div className="audit-event" key={event.id}><span className="audit-marker" /><div><strong>{auditTitle(event.event_type, event.details)}</strong><small>Actor {shortId(event.actor_id)} · {dateLabel(event.created_at)}</small>{typeof event.details.reason === "string" && <p>“{event.details.reason}”</p>}</div></div>)}</div> : <div className="small-empty">Analysis, corrections and decisions appear here.</div>}</section>
-              </aside>
+              </aside>}
             </div>}
           </section>}
 

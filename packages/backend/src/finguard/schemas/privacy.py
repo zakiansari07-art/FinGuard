@@ -21,6 +21,9 @@ class PolicyCreate(BaseModel):
     effective_from: date
     effective_until: date | None = None
     source_reference: str | None = Field(default=None, max_length=500)
+    source_object_key: str | None = Field(default=None, max_length=1024)
+    source_filename: str | None = Field(default=None, max_length=255)
+    source_media_type: str | None = Field(default=None, max_length=100)
 
 
 class PolicyRead(BaseModel):
@@ -34,6 +37,7 @@ class PolicyRead(BaseModel):
     effective_from: date
     effective_until: date | None
     source_reference: str | None
+    source_filename: str | None = None
     created_at: datetime
 
 
