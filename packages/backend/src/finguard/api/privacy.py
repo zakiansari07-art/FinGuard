@@ -1,6 +1,5 @@
 from datetime import UTC, date, datetime
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 from typing import Annotated, cast
 from uuid import UUID, uuid4
@@ -14,8 +13,8 @@ from finguard.config import get_settings
 from finguard.database import get_session
 from finguard.models import AnonymizedDocumentContent, Document, PolicyChunk, PolicyDocument
 from finguard.models.identity import Membership
-from finguard.ocr.provider import get_ocr_provider
 from finguard.policies.chunking import chunk_policy
+from finguard.policies.documents import extract_policy_text
 from finguard.policies.embeddings import EmbeddingError, get_embedding_provider
 from finguard.schemas.privacy import (
     AnonymizedContentRead,
@@ -157,35 +156,20 @@ async def upload_policy_preview(
         raise HTTPException(status_code=415, detail="File content does not match its declared type")
     object_key = f"tenants/{tenant_id}/policy-sources/{membership.user_id}/{uuid4().hex}/{filename}"
     try:
-        if allowed == "application/pdf":
-            from pypdf import PdfReader
-
-            text = "\n".join(
-                page.extract_text() or "" for page in PdfReader(BytesIO(content)).pages
-            ).strip()
-        else:
-            from docx import Document as WordDocument
-
-            text = "\n".join(
-                paragraph.text for paragraph in WordDocument(BytesIO(content)).paragraphs
-            ).strip()
+        text = extract_policy_text(content, allowed)
     except Exception as exc:
         raise HTTPException(
             status_code=422, detail="The policy document could not be read"
         ) from exc
+    if not text:
+        raise HTTPException(
+            status_code=422,
+            detail="No text was found. Upload a DOCX or searchable PDF policy document.",
+        )
     try:
         store_private_bytes(object_key, content, allowed)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Policy source storage is unavailable") from exc
-    if not text:
-        try:
-            settings_bucket = settings.s3_bucket
-            result = get_ocr_provider().detect_text(settings_bucket, object_key, uuid4())
-            text = "\n".join(line.text for line in result.lines).strip()
-        except Exception as exc:
-            raise HTTPException(
-                status_code=422, detail="No text was extracted from this policy document"
-            ) from exc
     return {
         "filename": filename,
         "media_type": allowed,

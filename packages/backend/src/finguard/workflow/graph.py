@@ -8,7 +8,7 @@ from finguard.workflow.retrieval import PolicyRetrievalError, retrieve_policy_ev
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy.orm import Session
 
-PROMPT_VERSION = "1"
+PROMPT_VERSION = "2"
 
 
 class WorkflowState(TypedDict):
@@ -16,6 +16,7 @@ class WorkflowState(TypedDict):
     context: dict[str, object]
     finding_ids: list[str]
     policy_evidence: NotRequired[list[dict[str, object]]]
+    policy_evidence_by_finding: NotRequired[dict[str, list[str]]]
     report: NotRequired[dict[str, object]]
     status: NotRequired[str]
     failure_code: NotRequired[str | None]
@@ -24,19 +25,28 @@ class WorkflowState(TypedDict):
 def build_report_workflow(db: Session, generator: ReportGenerator) -> Any:
     def retrieve_node(state: WorkflowState) -> dict[str, object]:
         findings = cast(list[dict[str, object]], state["context"].get("findings", []))
-        codes = [str(item.get("code", "")) for item in findings if isinstance(item, dict)]
-        query = "invoice AP policy controls " + " ".join(codes)
         try:
-            evidence = retrieve_policy_evidence(db, UUID(state["tenant_id"]), query)
+            evidence, evidence_by_finding = retrieve_policy_evidence(
+                db, UUID(state["tenant_id"]), findings
+            )
         except PolicyRetrievalError:
             return {"status": "failed", "failure_code": "policy_retrieval_failed"}
-        return {"policy_evidence": evidence}
+        return {
+            "policy_evidence": evidence,
+            "policy_evidence_by_finding": evidence_by_finding,
+        }
 
     def generate_node(state: WorkflowState) -> dict[str, object]:
         if state.get("status") == "failed":
             return {}
         context = dict(state["context"])
-        context["approved_policy_evidence"] = state.get("policy_evidence", [])
+        policy_evidence = state.get("policy_evidence", [])
+        evidence_by_id = {str(item["id"]): item for item in policy_evidence}
+        context["approved_policy_evidence"] = policy_evidence
+        context["approved_policy_evidence_by_finding"] = {
+            finding_id: [evidence_by_id[evidence_id] for evidence_id in evidence_ids]
+            for finding_id, evidence_ids in state.get("policy_evidence_by_finding", {}).items()
+        }
         try:
             draft = generator.generate(context)
         except ReportGenerationError:
@@ -63,7 +73,11 @@ def build_report_workflow(db: Session, generator: ReportGenerator) -> Any:
             return {"status": "failed", "failure_code": "report_evidence_unverified"}
         if expected and not report.summary_evidence_ids:
             return {"status": "failed", "failure_code": "report_evidence_unverified"}
-        if any(not set(item.policy_evidence_ids) <= policy_ids for item in report.explanations):
+        evidence_by_finding = state.get("policy_evidence_by_finding", {})
+        if any(
+            not set(item.policy_evidence_ids) <= set(evidence_by_finding.get(item.finding_id, []))
+            for item in report.explanations
+        ):
             return {"status": "failed", "failure_code": "report_evidence_unverified"}
         return {"status": "completed", "failure_code": None}
 

@@ -494,7 +494,7 @@ After each milestone, record its status/date, completed deliverables, changed fi
 
 - Added Cognito sign-up, email confirmation, SRP sign-in, invitation temporary-password completion, workspace selection, token refresh and sign-out in the browser. Local UUID sign-in remains available when public Cognito configuration is absent.
 - Added first-workspace creation for a verified principal, tenant-scoped member listing/invitation/role changes/removal, membership lookup, and a last-admin guard. Cognito is used for invitations; PostgreSQL membership remains the authorization authority. Membership changes create immutable audit rows.
-- Added admin PDF/DOCX policy upload and text preview/edit before draft submission. Source files are stored privately; text-based PDFs/DOCX are parsed locally, and scanned PDFs use the configured Textract adapter. Existing policy text APIs remain compatible; policy approval stays explicit.
+- Added admin PDF/DOCX policy upload and text preview/edit before draft submission. Source files are stored privately; text-based PDFs/DOCX are parsed locally and scanned PDFs use the configured Textract adapter (superseded by the finding-aware RAG update below, which removes OCR from policy ingestion).
 - Added Cognito pool settings, least-privilege Cognito/Textract task permissions, parser dependencies, schema migrations, browser settings, and AWS build guidance for public Cognito IDs.
 - Extended case processing to start from a PO, then accept a GRN and invoice as they arrive. Uploads carry an explicit document type; OCR extraction is editable, and saving verified procurement fields creates a tenant PO or a GRN linked to the saved PO. Verified PO supplier is linked to the case.
 
@@ -559,3 +559,16 @@ After each milestone, record its status/date, completed deliverables, changed fi
 ### AWS deployment OpenAI secret prompt
 
 The AWS deploy script now prompts for the OpenAI API key, without echoing it, when either the LLM or embedding provider is set to OpenAI. It creates the existing Terraform-managed secret if needed and writes the `OPENAI_API_KEY` JSON field directly to Secrets Manager without placing the secret value in Terraform state. Deploy guidance documents the prompt. `bash -n scripts/aws-demo.sh`, Ruff, and Terraform formatting checks passed; AWS was not contacted.
+
+### Lightweight, finding-aware policy RAG — `improve-rag`
+
+**Status:** Implemented and checked.
+
+- Replaced policy-upload OCR fallback with native `python-docx`/`pypdf` text extraction. DOCX paragraphs and tables are included; scanned PDFs and legacy `.doc` files fail with a searchable-text message before the source is stored.
+- Replaced the custom chunker with LangChain `RecursiveCharacterTextSplitter` (1,200-character chunks, 150-character overlap). Only `langchain-text-splitters` was added; existing embedding providers and pgvector remain.
+- Analysis batches one safe, finding-specific query per deterministic finding, retrieves two closest approved/effective same-tenant chunks per finding, deduplicates and caps report context at ten excerpts. Report citations are checked against the evidence assigned to each finding.
+- No database migration or public API payload change.
+
+**Checks:** Full backend suite against temporary PostgreSQL and LocalStack — `99 passed, 1 skipped`; targeted policy upload/search/retrieval/analysis tests — `17 passed`; isolated chunking/retrieval tests — `5 passed`; Ruff check and format, mypy (`53` source files), Terraform format check for `.tf` files, deployment script syntax, `docker compose config --quiet`, `docker compose build api`, `docker compose build worker`, and `git diff --check` — passed. Recursive Terraform formatting still reports the pre-existing `infra/terraform/demo.auto.tfvars` formatting; Terraform configuration validation was not run. Temporary test services were used; no live AWS, OCR, or LLM calls were made.
+
+**Next action:** Stop after reporting completion; wait for approval before starting another milestone or task.
