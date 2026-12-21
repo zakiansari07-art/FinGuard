@@ -8,7 +8,7 @@ The design goal is traceability: a reviewer can see what the system extracted, w
 
 ## Product preview
 
-Replace this placeholder with a screenshot of the running app (recommended: dashboard or invoice review at 1440px wide):
+
 
 ![FinGuard product screenshot placeholder](docs/assets/dashboard.png)
 
