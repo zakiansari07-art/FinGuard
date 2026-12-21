@@ -216,6 +216,7 @@ def test_ocr_space_adapter_parses_markdown_tables_and_normalizes_multiple_rows(
     )
     response = httpx.Response(
         200,
+        request=httpx.Request("POST", OCRSpaceAdapter.endpoint),
         json={
             "IsErroredOnProcessing": False,
             "ParsedResults": [
@@ -322,6 +323,7 @@ def test_ocr_space_api_error_is_typed_without_exposing_service_message(
         "post",
         lambda *_args, **_kwargs: httpx.Response(
             200,
+            request=httpx.Request("POST", OCRSpaceAdapter.endpoint),
             json={"IsErroredOnProcessing": True, "ErrorMessage": ["daily quota exceeded"]},
         ),
     )

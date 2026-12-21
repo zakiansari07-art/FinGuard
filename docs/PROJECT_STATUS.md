@@ -552,6 +552,10 @@ After each milestone, record its status/date, completed deliverables, changed fi
 
 **Files changed:** OCR provider/config/tests, Terraform provider and secret wiring, deployment script, Docker dependency list, `.env.example`, README, roadmap, and this status file.
 
-**Checks and limitations:** Ruff check/format, Terraform formatting for changed files, `bash -n scripts/aws-demo.sh`, and `git diff --check` passed. `pytest tests/test_ocr.py -q` could not collect because the local virtualenv is missing `PyJWT` (`ModuleNotFoundError: jwt`). `terraform validate` could not load the AWS provider plugin schema; Docker build was blocked by permissions writing Docker Buildx activity under the user's home directory. No live OCR.space API call or AWS deployment was run. OCR.space is an external processor and the demo must use synthetic documents only; its free quota and uptime are not guaranteed.
+**Checks and limitations:** `pytest tests/test_ocr.py -q` passed (19 tests); Ruff check/format, Terraform formatting for changed files, `bash -n scripts/aws-demo.sh`, and `git diff --check` passed. The missing project dependencies were installed into the local `.venv`. `docker compose build worker`, `docker compose config --quiet`, and an OCR provider import in the built container passed. `terraform validate` could not load the AWS provider plugin schema. No live OCR.space API call or AWS deployment was run. OCR.space is an external processor and the demo must use synthetic documents only; its free quota and uptime are not guaranteed.
 
-**Next action:** Install the project dev dependencies, then run backend tests, Docker build, and Terraform validation before deploying the demo.
+**Next action:** Resolve the local Terraform provider plugin issue, then validate before deploying the demo.
+
+### AWS deployment OpenAI secret prompt
+
+The AWS deploy script now prompts for the OpenAI API key, without echoing it, when either the LLM or embedding provider is set to OpenAI. It creates the existing Terraform-managed secret if needed and writes the `OPENAI_API_KEY` JSON field directly to Secrets Manager without placing the secret value in Terraform state. Deploy guidance documents the prompt. `bash -n scripts/aws-demo.sh`, Ruff, and Terraform formatting checks passed; AWS was not contacted.

@@ -36,7 +36,7 @@ From the repository root:
 The script uses the active AWS CLI profile/credentials and then:
 
 1. Checks the selected account and region, initializes Terraform, and shows a plan. On first use it applies only the infrastructure/ECR foundation after you type `yes`.
-2. If `ocr_provider = "ocr_space"`, creates the API-key secret if needed and prompts for the key without echoing it; the value is written directly to Secrets Manager and never enters Terraform state. Builds backend and web images for x86_64, logs in to ECR, and pushes uniquely tagged images. Cognito public IDs and the API's Cloud Map DNS name (for example, `api.finguard-demo.internal`) are passed to the web image at build time.
+2. If `ocr_provider = "ocr_space"`, creates the API-key secret if needed and prompts for the key without echoing it. If either `llm_provider` or `embedding_provider` is `openai`, it does the same for the OpenAI API key. Both values are written directly to Secrets Manager and never enter Terraform state. Builds backend and web images for x86_64, logs in to ECR, and pushes uniquely tagged images. Cognito public IDs and the API's Cloud Map DNS name (for example, `api.finguard-demo.internal`) are passed to the web image at build time.
 3. Shows a second plan and waits for another `yes` before enabling the ALB and ECS services.
 4. Runs `alembic upgrade head` as a one-off task in private ECS subnets and reports the load balancer DNS name.
 
@@ -54,7 +54,7 @@ The destroy command first applies `force_destroy_document_bucket = true` to the 
 
 The script does not provision anything unless `deploy` is explicitly invoked. It has not been run against a live AWS account; verify IAM permissions, networking, certificate/DNS, image startup and application readiness in the target account.
 
-The database master password is generated and retained by RDS in its managed Secrets Manager secret; Terraform outputs its ARN, not its value. The current task configuration uses that managed credential for initial app connectivity. Before production use, create a dedicated least-privilege application database role and inject its credential separately. If OpenAI is enabled, populate the created OpenAI secret out of band with an `OPENAI_API_KEY` key/value and confirm the selected model/provider settings. Never pass secret values via `-var`, tfvars, or command-line arguments.
+The database master password is generated and retained by RDS in its managed Secrets Manager secret; Terraform outputs its ARN, not its value. The current task configuration uses that managed credential for initial app connectivity. Before production use, create a dedicated least-privilege application database role and inject its credential separately. The deployment script stores the OpenAI key as an `OPENAI_API_KEY` JSON field when either OpenAI provider is selected. Never pass secret values via `-var`, tfvars, or command-line arguments.
 
 ## Outputs and operations
 

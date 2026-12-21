@@ -55,6 +55,8 @@ setup() {
   PROJECT_NAME="$(tf console -var-file="$TFVARS" <<< 'var.project_name' | tr -d '"')"
   WEB_ORIGIN="$(tf console -var-file="$TFVARS" <<< 'var.web_origin' | tr -d '"')"
   OCR_PROVIDER="$(tf console -var-file="$TFVARS" <<< 'var.ocr_provider' | tr -d '"')"
+  LLM_PROVIDER="$(tf console -var-file="$TFVARS" <<< 'var.llm_provider' | tr -d '"')"
+  EMBEDDING_PROVIDER="$(tf console -var-file="$TFVARS" <<< 'var.embedding_provider' | tr -d '"')"
   ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text --region "$REGION")"
   printf 'AWS account: %s | region: %s | environment: %s\n' "$ACCOUNT_ID" "$REGION" "$ENVIRONMENT"
 }
@@ -91,6 +93,38 @@ configure_ocr_space_secret() {
   trap - RETURN
 }
 
+configure_openai_secret() {
+  [[ "$LLM_PROVIDER" == "openai" || "$EMBEDDING_PROVIDER" == "openai" ]] || return
+
+  if ! tf state list | grep -Fxq 'aws_secretsmanager_secret.openai'; then
+    tf plan -input=false -var-file="$TFVARS" -target=aws_secretsmanager_secret.openai -out="$PLAN_FILE"
+    confirm_plan "Type yes to create the OpenAI API-key secret (its value is entered next):"
+  fi
+
+  local secret_arn version_count api_key secret_file
+  secret_arn="$(tf output -raw openai_secret_arn)"
+  version_count="$(aws secretsmanager list-secret-version-ids --secret-id "$secret_arn" \
+    --region "$REGION" --query 'length(Versions[?contains(VersionStages, `AWSCURRENT`)])' --output text)"
+  [[ "$version_count" != "0" ]] && return
+
+  printf 'Enter the OpenAI API key (input hidden): '
+  read -r -s api_key
+  printf '\n'
+  [[ -n "$api_key" ]] || {
+    printf 'An OpenAI API key is required by the selected provider.\n' >&2
+    exit 1
+  }
+  secret_file="$(mktemp)"
+  chmod 600 "$secret_file"
+  trap 'rm -f "$secret_file"' RETURN
+  printf '%s' "$api_key" | python3 -c 'import json, sys; print(json.dumps({"OPENAI_API_KEY": sys.stdin.read()}))' > "$secret_file"
+  unset api_key
+  aws secretsmanager put-secret-value --secret-id "$secret_arn" --secret-string "file://$secret_file" \
+    --region "$REGION" >/dev/null
+  rm -f "$secret_file"
+  trap - RETURN
+}
+
 deploy() {
   setup
   [[ -n "$WEB_ORIGIN" ]] || {
@@ -114,6 +148,7 @@ deploy() {
   fi
 
   configure_ocr_space_secret
+  configure_openai_secret
 
   local web_repository backend_repository pool_id client_id api_dns_name
   web_repository="$(tf output -raw web_ecr_repository_url)"
