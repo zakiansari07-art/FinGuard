@@ -10,12 +10,12 @@ The design goal is traceability: a reviewer can see what the system extracted, w
 
 Replace this placeholder with a screenshot of the running app (recommended: dashboard or invoice review at 1440px wide):
 
-![FinGuard product screenshot placeholder](docs/assets/dashboard)
+![FinGuard product screenshot placeholder](docs/assets/dashboard.png)
 
 <!-- Optional: replace the image above with ![FinGuard invoice review](docs/assets/finguard-review.png) -->
 
 <!-- Replace the demo placeholder with a short recording made using synthetic data. -->
-![FinGuard workflow demo GIF placeholder](docs/assets/demo-vid)
+![FinGuard workflow demo GIF placeholder](docs/assets/demo-vid.mov)
 
 ## What it does
 
