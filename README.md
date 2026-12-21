@@ -26,7 +26,7 @@ flowchart LR
   API --> Q[SQS document queue and DLQ]
   Q --> WORKER[Python document worker]
   WORKER --> S3
-  WORKER --> TEX[Amazon Textract]
+  WORKER --> OCR[OCR.space or optional Textract]
   WORKER --> DB
   API --> PII[Presidio redaction]
   API --> RAG[Tenant-scoped policy retrieval]
@@ -63,7 +63,7 @@ sequenceDiagram
   participant S3 as Private S3
   participant Queue as SQS
   participant Worker as Document worker
-  participant Textract as Textract
+  participant OCR as OCR.space API
   participant LLM as Optional LLM
 
   User->>Web: Sign in and select or create workspace
@@ -84,8 +84,8 @@ sequenceDiagram
   API->>Queue: Enqueue tenant/document IDs and object key
   Queue->>Worker: Deliver processing job
   Worker->>S3: Read private original
-  Worker->>Textract: Extract text and table rows
-  Textract-->>Worker: OCR blocks and tables
+  Worker->>OCR: Submit synthetic document for OCR/table extraction
+  OCR-->>Worker: OCR text and Markdown tables
   Worker->>DB: Save immutable OCR and normalized fields
   User->>Web: Review and correct extracted fields / rows
   Web->>API: Save corrections and run checks
@@ -176,7 +176,7 @@ curl -X POST http://localhost:8000/api/v1/tenants/<tenant-id>/documents/<documen
 
 Use the target's `upload_url` for the HTTP PUT, set its `required_headers`, then retrieve the document from `/api/v1/tenants/<tenant-id>/documents/<document-id>` to obtain a download URL. List case documents at `/api/v1/tenants/<tenant-id>/cases/<case-id>/documents`; delete with HTTP DELETE on the document URL. Admins and members can upload/delete; approvers have read-only access. Queue payloads contain tenant/document IDs and the opaque object key only. Repeated jobs are safe; after three failed receives, the worker marks the document failed from the DLQ.
 
-Read extraction runs at `/api/v1/tenants/<tenant-id>/documents/<document-id>/extractions`. Each run keeps provider OCR output immutable and exposes normalized fields, confidence, line items, and analyst corrections. Admins and members can correct a field through `/extractions/<run-id>/corrections/<field-name>` and retry a failed extraction through `/extractions/retry`; corrections are stored as separate history and do not overwrite OCR evidence. Local development uses deterministic mock fixtures with multiple invoice, PO and GRN rows. Set `OCR_PROVIDER=mock` and choose `MOCK_TEXTRACT_FIXTURE=invoice`, `purchase_order`, `grn`, or `incomplete`. AWS uses asynchronous Textract table analysis for invoice/PO/GRN documents; policy text extraction uses text detection. Local LocalStack does not emulate Textract.
+Read extraction runs at `/api/v1/tenants/<tenant-id>/documents/<document-id>/extractions`. Each run keeps provider OCR output immutable and exposes normalized fields, confidence, line items, and analyst corrections. Admins and members can correct a field through `/extractions/<run-id>/corrections/<field-name>` and retry a failed extraction through `/extractions/retry`; corrections are stored as separate history and do not overwrite OCR evidence. Local development uses deterministic mock fixtures with multiple invoice, PO and GRN rows. Set `OCR_PROVIDER=mock` and choose `MOCK_TEXTRACT_FIXTURE=invoice`, `purchase_order`, `grn`, or `incomplete`. For a local live OCR.space test, set `OCR_PROVIDER=ocr_space` and `OCR_SPACE_API_KEY` in `.env`; use only synthetic demo documents. The AWS demo defaults to OCR.space (`ocr_provider = "ocr_space"`), which sends document contents to an external service. The free API limits files to 1 MB, PDFs to 3 pages, and usage to 500 requests per day per IP; Engine 3 table output has a separate 1,000-conversion monthly quota. Oversized documents fail extraction without an automatic fallback. Select `ocr_provider = "textract"` to use Amazon Textract instead. Textract IAM permissions are granted only for that selection.
 
 Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_ENV=production`, `COGNITO_ISSUER_URL`, and `COGNITO_CLIENT_ID`; API users must be provisioned with their Cognito subject and tenant membership before they can access data.
 
@@ -184,9 +184,9 @@ Local tokens are accepted only when `APP_ENV=local`. For production, set `APP_EN
 
 Start the local stack with `docker compose up --build`, then open [http://localhost:3000](http://localhost:3000). The browser UI accepts the UUID of an already provisioned local tenant and user; it does not create identities. The API validates the local bearer credential and tenant membership on every request. In this MVP, production Cognito login is not wired into the browser.
 
-From the dashboard, create a procurement case when the PO is available. Upload and verify the PO, upload the GRN when goods arrive and match its extracted rows to PO lines, then upload the invoice. Textract/mock OCR provides multiple line items for review; users can edit, add, remove, and match rows before saving or reconciling. Run deterministic validation and reconciliation, generate evidence-linked analysis, then submit a reasoned approval or rejection from an authorized approver. Missing receipt evidence remains an incomplete match, not proof of non-delivery; no payment action is available.
+From the dashboard, create a procurement case when the PO is available. Upload and verify the PO, upload the GRN when goods arrive and match its extracted rows to PO lines, then upload the invoice. OCR.space/mock OCR provides extracted line items for review; users can edit, add, remove, and match rows before saving or reconciling. Run deterministic validation and reconciliation, generate evidence-linked analysis, then submit a reasoned approval or rejection from an authorized approver. Missing receipt evidence remains an incomplete match, not proof of non-delivery; no payment action is available.
 
-Download the synthetic one-page example at [http://localhost:3000/demo-invoice.pdf](http://localhost:3000/demo-invoice.pdf). The local mock Textract adapter uses its configured fixture rather than reading uploaded bytes, so the example document demonstrates the upload and source-review interface but does not determine local OCR output. The default fixture values are documented in the worker adapter. Uploaded files remain private in S3/LocalStack; the UI obtains a short-lived source URL when opening a document.
+Download the synthetic one-page example at [http://localhost:3000/demo-invoice.pdf](http://localhost:3000/demo-invoice.pdf). The local mock OCR adapter uses its configured fixture rather than reading uploaded bytes, so the example document demonstrates the upload and source-review interface but does not determine local OCR output. The default fixture values are documented in the worker adapter. Uploaded files remain private in S3/LocalStack; the UI obtains a short-lived source URL when opening a document.
 
 The web container proxies `/api/*` through Next.js to the API service. `API_PROXY_TARGET` defaults to `http://api:8000` in Compose and can be overridden when running the web app outside Docker.
 

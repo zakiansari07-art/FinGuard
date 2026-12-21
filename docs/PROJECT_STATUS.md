@@ -540,3 +540,18 @@ After each milestone, record its status/date, completed deliverables, changed fi
 **Checks run:** `bash -n scripts/aws-demo.sh`, Terraform formatting for `variables.tf` and `storage_queues.tf`, and `git diff --check` — passed. Frontend lint could not run because `apps/web/node_modules` is absent (`eslint: command not found`). No AWS apply or browser upload test was performed.
 
 **Versioned bucket destroy fix:** The user reported S3 `BucketNotEmpty` during teardown. Terraform's AWS provider requires `force_destroy` to be applied successfully and recorded in state before destroy. Updated the teardown script to perform a separately confirmed targeted apply for the bucket, then show and confirm the full destroy plan.
+
+### OCR.space provider integration — `add-ocr-space-support`
+
+**Status:** Implemented; static checks passed, runtime checks blocked by the local environment.
+
+- Added an OCR.space provider that sends document bytes over HTTPS, extracts Engine 3 Markdown tables and normalized text, and returns typed failures for API errors, timeouts, quotas, files over 1 MB, and PDFs over three pages.
+- AWS demo selects OCR.space by default for synthetic showcase documents. The API key is stored in Secrets Manager and injected into API/worker tasks. The deploy script provisions the key secret and prompts for its value if no current secret version exists.
+- Textract remains selectable. Terraform grants its permissions only when `ocr_provider = "textract"`. Removed the prior in-container OCR engine and restored worker sizing to 0.5 vCPU / 1 GiB.
+- Updated provider documentation and retained user correction/verification in the existing review flow. OCR.space confidence values are unavailable and remain blank.
+
+**Files changed:** OCR provider/config/tests, Terraform provider and secret wiring, deployment script, Docker dependency list, `.env.example`, README, roadmap, and this status file.
+
+**Checks and limitations:** Ruff check/format, Terraform formatting for changed files, `bash -n scripts/aws-demo.sh`, and `git diff --check` passed. `pytest tests/test_ocr.py -q` could not collect because the local virtualenv is missing `PyJWT` (`ModuleNotFoundError: jwt`). `terraform validate` could not load the AWS provider plugin schema; Docker build was blocked by permissions writing Docker Buildx activity under the user's home directory. No live OCR.space API call or AWS deployment was run. OCR.space is an external processor and the demo must use synthetic documents only; its free quota and uptime are not guaranteed.
+
+**Next action:** Install the project dev dependencies, then run backend tests, Docker build, and Terraform validation before deploying the demo.

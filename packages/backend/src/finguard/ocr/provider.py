@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import time
+from io import BytesIO
 from typing import Any, Protocol
 from uuid import UUID
 
 import boto3  # type: ignore[import-untyped]
+import httpx
 from pydantic import BaseModel, Field
+from pypdf import PdfReader
 
+from finguard import storage
 from finguard.config import get_settings
 
 
@@ -18,7 +22,7 @@ class OCRProviderError(RuntimeError):
 
 class TextLine(BaseModel):
     text: str = Field(min_length=1)
-    confidence: float = Field(ge=0, le=100)
+    confidence: float | None = Field(default=None, ge=0, le=100)
 
 
 class OCRResult(BaseModel):
@@ -251,8 +255,119 @@ class TextractAdapter:
         return tables
 
 
+class OCRSpaceAdapter:
+    """Submit synthetic showcase documents to the OCR.space free API."""
+
+    provider_name = "ocr_space"
+    endpoint = "https://api.ocr.space/parse/image"
+    max_file_size_bytes = 1_000_000
+    max_pdf_pages = 3
+
+    def __init__(self, api_key: str | None = None) -> None:
+        self.api_key = api_key if api_key is not None else get_settings().ocr_space_api_key
+
+    def detect_text(
+        self, bucket: str, object_key: str, run_id: UUID, document_type: str | None = None
+    ) -> OCRResult:
+        del bucket, run_id, document_type
+        if not self.api_key:
+            raise OCRProviderError("ocr_space_api_key_missing")
+
+        content = storage.read_document_bytes(object_key)
+        if len(content) > self.max_file_size_bytes:
+            raise OCRProviderError("ocr_space_file_too_large")
+        if content.startswith(b"%PDF-"):
+            filename, media_type = "document.pdf", "application/pdf"
+            try:
+                if len(PdfReader(BytesIO(content)).pages) > self.max_pdf_pages:
+                    raise OCRProviderError("ocr_space_page_limit_exceeded")
+            except OCRProviderError:
+                raise
+            except Exception as exc:
+                raise OCRProviderError("ocr_space_invalid_pdf") from exc
+        elif content.startswith(b"\xff\xd8\xff"):
+            filename, media_type = "document.jpg", "image/jpeg"
+        elif content.startswith(b"\x89PNG\r\n\x1a\n"):
+            filename, media_type = "document.png", "image/png"
+        else:
+            raise OCRProviderError("unsupported_document_signature")
+
+        try:
+            response = httpx.post(
+                self.endpoint,
+                headers={"apikey": self.api_key},
+                data={"language": "eng", "isTable": "true", "OCREngine": "3"},
+                files={"file": (filename, content, media_type)},
+                timeout=60,
+            )
+        except httpx.TimeoutException as exc:
+            raise OCRProviderError("ocr_space_timeout") from exc
+        except httpx.HTTPError as exc:
+            raise OCRProviderError("ocr_space_network_error") from exc
+        if response.status_code == 429:
+            raise OCRProviderError("ocr_space_rate_limited")
+        try:
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise OCRProviderError("ocr_space_response_invalid") from exc
+        if not isinstance(payload, dict):
+            raise OCRProviderError("ocr_space_response_invalid")
+        if payload.get("IsErroredOnProcessing") is True:
+            error_message = payload.get("ErrorMessage") or payload.get("ErrorDetails") or ""
+            error = (
+                " ".join(map(str, error_message))
+                if isinstance(error_message, list)
+                else str(error_message)
+            )
+            error = error.lower()
+            failure_code = (
+                "ocr_space_rate_limited"
+                if "limit" in error or "quota" in error
+                else "ocr_space_processing_failed"
+            )
+            raise OCRProviderError(failure_code)
+
+        parsed_results = payload.get("ParsedResults")
+        if not isinstance(parsed_results, list) or not parsed_results:
+            raise OCRProviderError("ocr_space_results_missing")
+        text = "\n".join(
+            str(result.get("ParsedText", ""))
+            for result in parsed_results
+            if isinstance(result, dict)
+        ).strip()
+        lines = [TextLine(text=line.strip()) for line in text.splitlines() if line.strip()]
+        tables = self._markdown_tables(text)
+        return OCRResult(
+            provider=self.provider_name, lines=lines, raw_output=payload, tables=tables
+        )
+
+    @staticmethod
+    def _markdown_tables(text: str) -> list[list[list[TextLine]]]:
+        tables: list[list[list[TextLine]]] = []
+        rows: list[list[TextLine]] = []
+        for line in text.splitlines() + [""]:
+            if not line.strip().startswith("|") or not line.strip().endswith("|"):
+                if rows:
+                    if len(rows) > 1 and all(
+                        all(set(cell.text.strip()) <= {"-", ":"} for cell in row)
+                        for row in rows[1:2]
+                    ):
+                        rows.pop(1)
+                    if len(rows) > 1:
+                        tables.append(rows)
+                    rows = []
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if cells:
+                rows.append([TextLine(text=cell or " ") for cell in cells])
+        return tables
+
+
 def get_ocr_provider() -> OCRProvider:
     settings = get_settings()
     if settings.ocr_provider == "textract":
         return TextractAdapter()
+    if settings.ocr_provider == "ocr_space":
+        return OCRSpaceAdapter()
     return MockTextractAdapter(settings.mock_textract_fixture)

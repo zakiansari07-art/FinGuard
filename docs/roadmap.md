@@ -107,10 +107,11 @@ not cause duplicate processing. - Invalid files are rejected safely.
 **Goal:** Extract structured information from invoice, PO and GRN
 documents.
 
-Deliverables: - OCR provider interface. - Mock Textract adapter with
-realistic fixtures. - Amazon Textract adapter for optional AWS use. -
-Normalised extraction schemas. - Extraction run records and confidence
-values. - Analyst correction support, preserving original OCR output.
+Deliverables: - OCR provider interface. - Mock OCR adapter with
+realistic fixtures. - OCR.space adapter for the AWS showcase and an
+optional Amazon Textract adapter. - Normalised extraction schemas. -
+Extraction run records and confidence values. - Analyst correction
+support, preserving original OCR output.
 
 Acceptance criteria: - Sample documents produce structured extraction
 results. - Missing or uncertain fields are clearly represented. - OCR

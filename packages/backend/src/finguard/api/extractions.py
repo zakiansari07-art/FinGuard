@@ -125,7 +125,11 @@ def retry_extraction(
         tenant_id=tenant_id,
         document_id=document_id,
         run_number=latest.run_number + 1,
-        provider="textract" if get_settings().ocr_provider == "textract" else "mock_textract",
+        provider=(
+            "mock_textract"
+            if get_settings().ocr_provider == "mock"
+            else get_settings().ocr_provider
+        ),
         status="queued",
     )
     db.add(run)

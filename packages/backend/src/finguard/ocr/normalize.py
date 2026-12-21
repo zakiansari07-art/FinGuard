@@ -136,7 +136,7 @@ def _table_line_items(
                 cell.confidence
                 for index in (description_column, quantity_column)
                 for cell in [row[index]]
-                if index < len(row)
+                if index < len(row) and cell.confidence is not None
             )
     confidence = sum(confidences) / len(confidences) if confidences else None
     return items, confidence
@@ -212,7 +212,8 @@ def normalize_ocr(result: OCRResult) -> tuple[dict[str, str | None], dict[str, f
     tax_values = [_money(line)[0] for line in tax_lines]
     if tax_values and all(value is not None for value in tax_values):
         tax_amount = f"{sum((Decimal(value) for value in tax_values if value), Decimal('0')):.2f}"
-        tax_confidence: float | None = min(line.confidence for line in tax_lines)
+        tax_confidences = [line.confidence for line in tax_lines if line.confidence is not None]
+        tax_confidence: float | None = min(tax_confidences) if tax_confidences else None
     else:
         tax_amount = None
         tax_confidence = None
@@ -258,11 +259,12 @@ def normalize_ocr(result: OCRResult) -> tuple[dict[str, str | None], dict[str, f
                 "amount": None,
             }
         ]
-        line_items_confidence = min(
+        line_confidences = [
             confidence
             for confidence in (description_line.confidence, quantity_confidence)
             if confidence is not None
-        )
+        ]
+        line_items_confidence = min(line_confidences) if line_confidences else None
     data = {
         "document_type": document_type,
         "document_number": document_number,

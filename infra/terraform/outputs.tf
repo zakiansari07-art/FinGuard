@@ -91,5 +91,10 @@ output "kms_key_arn" {
 
 output "openai_secret_arn" {
   description = "Secrets Manager secret ARN for an optional OpenAI API key."
-  value       = aws_secretsmanager_secret.openai.arn
+  value       = try(aws_secretsmanager_secret.openai[0].arn, null)
+}
+
+output "ocr_space_secret_arn" {
+  description = "Secrets Manager secret ARN for the optional OCR.space API key."
+  value       = try(aws_secretsmanager_secret.ocr_space[0].arn, null)
 }

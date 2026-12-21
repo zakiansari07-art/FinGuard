@@ -54,8 +54,41 @@ setup() {
   ENVIRONMENT="$(tf console -var-file="$TFVARS" <<< 'var.environment' | tr -d '"')"
   PROJECT_NAME="$(tf console -var-file="$TFVARS" <<< 'var.project_name' | tr -d '"')"
   WEB_ORIGIN="$(tf console -var-file="$TFVARS" <<< 'var.web_origin' | tr -d '"')"
+  OCR_PROVIDER="$(tf console -var-file="$TFVARS" <<< 'var.ocr_provider' | tr -d '"')"
   ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text --region "$REGION")"
   printf 'AWS account: %s | region: %s | environment: %s\n' "$ACCOUNT_ID" "$REGION" "$ENVIRONMENT"
+}
+
+configure_ocr_space_secret() {
+  [[ "$OCR_PROVIDER" == "ocr_space" ]] || return
+
+  if ! tf state list | grep -Fxq 'aws_secretsmanager_secret.ocr_space'; then
+    tf plan -input=false -var-file="$TFVARS" -target=aws_secretsmanager_secret.ocr_space -out="$PLAN_FILE"
+    confirm_plan "Type yes to create the OCR.space API-key secret (its value is entered next):"
+  fi
+
+  local secret_arn version_count api_key secret_file
+  secret_arn="$(tf output -raw ocr_space_secret_arn)"
+  version_count="$(aws secretsmanager list-secret-version-ids --secret-id "$secret_arn" \
+    --region "$REGION" --query 'length(Versions[?contains(VersionStages, `AWSCURRENT`)])' --output text)"
+  [[ "$version_count" != "0" ]] && return
+
+  printf 'Enter the OCR.space API key (input hidden): '
+  read -r -s api_key
+  printf '\n'
+  [[ -n "$api_key" ]] || {
+    printf 'An OCR.space API key is required by the selected provider.\n' >&2
+    exit 1
+  }
+  secret_file="$(mktemp)"
+  chmod 600 "$secret_file"
+  trap 'rm -f "$secret_file"' RETURN
+  printf '%s' "$api_key" > "$secret_file"
+  unset api_key
+  aws secretsmanager put-secret-value --secret-id "$secret_arn" --secret-string "file://$secret_file" \
+    --region "$REGION" >/dev/null
+  rm -f "$secret_file"
+  trap - RETURN
 }
 
 deploy() {
@@ -79,6 +112,8 @@ deploy() {
     tf plan -input=false -var-file="$TFVARS" -var='deploy_services=false' -var="container_image_tag=$image_tag" -out="$PLAN_FILE"
     confirm_plan "Type yes to create the AWS foundation (this starts billable resources):"
   fi
+
+  configure_ocr_space_secret
 
   local web_repository backend_repository pool_id client_id api_dns_name
   web_repository="$(tf output -raw web_ecr_repository_url)"

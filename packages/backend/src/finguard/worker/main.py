@@ -198,7 +198,7 @@ def _handle_main_message(client: Any, message: dict[str, Any], queue_url: str) -
         with SessionLocal() as db:
             process_job(db, job)
     except Exception as exc:
-        logger.warning(
+        logger.exception(
             "Document job failed; allowing queue retry",
             extra={"document_id": str(job.document_id), "error_type": type(exc).__name__},
         )

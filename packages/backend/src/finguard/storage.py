@@ -25,6 +25,8 @@ def _s3_client() -> Any:
 def _presign_client() -> Any:
     settings = get_settings()
     endpoint_url = settings.s3_presign_endpoint_url or settings.s3_endpoint_url
+    if endpoint_url is None:
+        endpoint_url = f"https://s3.{settings.aws_region}.amazonaws.com"
     return boto3.client(
         "s3",
         region_name=settings.aws_region,
@@ -70,6 +72,15 @@ def read_signature(object_key: str, length: int = 8) -> bytes:
     body = response["Body"]
     try:
         return cast(bytes, body.read(length))
+    finally:
+        body.close()
+
+
+def read_document_bytes(object_key: str) -> bytes:
+    response = _s3_client().get_object(Bucket=get_settings().s3_bucket, Key=object_key)
+    body = response["Body"]
+    try:
+        return cast(bytes, body.read())
     finally:
         body.close()
 

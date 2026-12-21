@@ -47,6 +47,7 @@ class Settings(BaseModel):
     upload_url_ttl_seconds: int = 600
     max_document_size_bytes: int = 20 * 1024 * 1024
     ocr_provider: str = "mock"
+    ocr_space_api_key: str | None = None
     mock_textract_fixture: str = "invoice"
     textract_poll_interval_seconds: float = 2.0
     textract_timeout_seconds: float = 180.0
@@ -60,8 +61,8 @@ class Settings(BaseModel):
     @field_validator("ocr_provider")
     @classmethod
     def validate_ocr_provider(cls, value: str) -> str:
-        if value not in {"mock", "textract"}:
-            raise ValueError("OCR_PROVIDER must be 'mock' or 'textract'")
+        if value not in {"mock", "textract", "ocr_space"}:
+            raise ValueError("OCR_PROVIDER must be 'mock', 'textract', or 'ocr_space'")
         return value
 
     @field_validator("embedding_provider")
@@ -114,6 +115,7 @@ class Settings(BaseModel):
                 os.getenv("MAX_DOCUMENT_SIZE_BYTES", str(20 * 1024 * 1024))
             ),
             ocr_provider=os.getenv("OCR_PROVIDER", "mock").lower(),
+            ocr_space_api_key=os.getenv("OCR_SPACE_API_KEY") or None,
             mock_textract_fixture=os.getenv("MOCK_TEXTRACT_FIXTURE", "invoice"),
             textract_poll_interval_seconds=float(os.getenv("TEXTRACT_POLL_INTERVAL_SECONDS", "2")),
             textract_timeout_seconds=float(os.getenv("TEXTRACT_TIMEOUT_SECONDS", "180")),

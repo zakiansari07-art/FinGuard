@@ -160,11 +160,19 @@ resource "aws_security_group" "database" {
 }
 
 resource "aws_secretsmanager_secret" "openai" {
-  # v2 avoids a name collision when a prior demo secret is pending deletion
-  # during Secrets Manager's recovery window.
-  name                    = "${local.name}/openai-api-key-v2"
+  count                   = var.llm_provider == "openai" || var.embedding_provider == "openai" ? 1 : 0
+  name                    = "${local.name}/openai-api-key"
   description             = "Optional provider key. Populate out of band; Terraform never stores its value."
   kms_key_id              = aws_kms_key.application.arn
   recovery_window_in_days = 7
   tags                    = { Name = "${local.name}-openai-key" }
+}
+
+resource "aws_secretsmanager_secret" "ocr_space" {
+  count                   = var.ocr_provider == "ocr_space" ? 1 : 0
+  name                    = "${local.name}/ocr-space-api-key"
+  description             = "OCR.space free API key. Populate out of band; Terraform never stores its value."
+  kms_key_id              = aws_kms_key.application.arn
+  recovery_window_in_days = 7
+  tags                    = { Name = "${local.name}-ocr-space-key" }
 }

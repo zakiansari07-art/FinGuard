@@ -112,9 +112,13 @@ resource "aws_iam_role_policy" "execution_secrets" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["secretsmanager:GetSecretValue"]
-      Resource = [aws_db_instance.main.master_user_secret[0].secret_arn, aws_secretsmanager_secret.openai.arn]
+      Effect = "Allow"
+      Action = ["secretsmanager:GetSecretValue"]
+      Resource = concat(
+        [aws_db_instance.main.master_user_secret[0].secret_arn],
+        aws_secretsmanager_secret.openai[*].arn,
+        aws_secretsmanager_secret.ocr_space[*].arn
+      )
       }, {
       Effect   = "Allow"
       Action   = ["kms:Decrypt"]
@@ -133,7 +137,7 @@ resource "aws_iam_role_policy" "api_task" {
   role = aws_iam_role.api_task.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Effect   = "Allow"
       Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
       Resource = "${aws_s3_bucket.documents.arn}/*"
@@ -149,11 +153,11 @@ resource "aws_iam_role_policy" "api_task" {
       Effect   = "Allow"
       Action   = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser"]
       Resource = aws_cognito_user_pool.main.arn
-      }, {
+      }], var.ocr_provider == "textract" ? [{
       Effect   = "Allow"
       Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection", "textract:StartDocumentAnalysis", "textract:GetDocumentAnalysis"]
       Resource = "*"
-    }]
+    }] : [])
   })
 }
 
@@ -167,7 +171,7 @@ resource "aws_iam_role_policy" "worker_task" {
   role = aws_iam_role.worker_task.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
+    Statement = concat([{
       Effect   = "Allow"
       Action   = ["s3:GetObject", "s3:DeleteObject"]
       Resource = "${aws_s3_bucket.documents.arn}/*"
@@ -186,13 +190,13 @@ resource "aws_iam_role_policy" "worker_task" {
       Resource = aws_sqs_queue.dead_letter.arn
       }, {
       Effect   = "Allow"
-      Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection", "textract:StartDocumentAnalysis", "textract:GetDocumentAnalysis"]
-      Resource = "*"
-      }, {
-      Effect   = "Allow"
       Action   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
       Resource = aws_kms_key.application.arn
-    }]
+      }], var.ocr_provider == "textract" ? [{
+      Effect   = "Allow"
+      Action   = ["textract:StartDocumentTextDetection", "textract:GetDocumentTextDetection", "textract:StartDocumentAnalysis", "textract:GetDocumentAnalysis"]
+      Resource = "*"
+    }] : [])
   })
 }
 
@@ -205,7 +209,13 @@ locals {
   openai_secrets = var.llm_provider == "openai" || var.embedding_provider == "openai" ? [
     {
       name      = "OPENAI_API_KEY"
-      valueFrom = "${aws_secretsmanager_secret.openai.arn}:OPENAI_API_KEY::"
+      valueFrom = "${aws_secretsmanager_secret.openai[0].arn}:OPENAI_API_KEY::"
+    }
+  ] : []
+  ocr_space_secrets = var.ocr_provider == "ocr_space" ? [
+    {
+      name      = "OCR_SPACE_API_KEY"
+      valueFrom = aws_secretsmanager_secret.ocr_space[0].arn
     }
   ] : []
   backend_environment = [
@@ -220,7 +230,7 @@ locals {
     { name = "S3_BUCKET", value = aws_s3_bucket.documents.bucket },
     { name = "DOCUMENT_QUEUE_URL", value = aws_sqs_queue.documents.id },
     { name = "DOCUMENT_DLQ_URL", value = aws_sqs_queue.dead_letter.id },
-    { name = "OCR_PROVIDER", value = "textract" },
+    { name = "OCR_PROVIDER", value = var.ocr_provider },
     { name = "EMBEDDING_PROVIDER", value = var.embedding_provider },
     { name = "EMBEDDING_MODEL", value = var.embedding_model },
     { name = "EMBEDDING_DIMENSIONS", value = "1536" },
@@ -289,7 +299,7 @@ resource "aws_ecs_task_definition" "api" {
     essential    = true
     portMappings = [{ containerPort = 8000, protocol = "tcp" }]
     environment  = local.backend_environment
-    secrets      = concat(local.database_secrets, local.openai_secrets)
+    secrets      = concat(local.database_secrets, local.openai_secrets, local.ocr_space_secrets)
     logConfiguration = {
       logDriver = "awslogs"
       options = {
@@ -322,7 +332,7 @@ resource "aws_ecs_task_definition" "worker" {
     essential   = true
     command     = ["python", "-m", "finguard.worker.main"]
     environment = local.backend_environment
-    secrets     = local.database_secrets
+    secrets     = concat(local.database_secrets, local.ocr_space_secrets)
     logConfiguration = {
       logDriver = "awslogs"
       options = {

@@ -178,6 +178,17 @@ variable "worker_memory" {
   default     = 1024
 }
 
+variable "ocr_provider" {
+  description = "OCR provider for the AWS demo. OCR.space is intended for synthetic demo documents only."
+  type        = string
+  default     = "ocr_space"
+
+  validation {
+    condition     = contains(["ocr_space", "textract", "mock"], var.ocr_provider)
+    error_message = "ocr_provider must be ocr_space, textract, or mock."
+  }
+}
+
 variable "llm_provider" {
   description = "Report generator provider. OpenAI requires a value in the created Secrets Manager secret before task launch."
   type        = string

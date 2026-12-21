@@ -36,13 +36,13 @@ From the repository root:
 The script uses the active AWS CLI profile/credentials and then:
 
 1. Checks the selected account and region, initializes Terraform, and shows a plan. On first use it applies only the infrastructure/ECR foundation after you type `yes`.
-2. Builds backend and web images for x86_64, logs in to ECR, and pushes uniquely tagged images. Cognito public IDs and the API's Cloud Map DNS name (for example, `api.finguard-demo.internal`) are passed to the web image at build time.
+2. If `ocr_provider = "ocr_space"`, creates the API-key secret if needed and prompts for the key without echoing it; the value is written directly to Secrets Manager and never enters Terraform state. Builds backend and web images for x86_64, logs in to ECR, and pushes uniquely tagged images. Cognito public IDs and the API's Cloud Map DNS name (for example, `api.finguard-demo.internal`) are passed to the web image at build time.
 3. Shows a second plan and waits for another `yes` before enabling the ALB and ECS services.
 4. Runs `alembic upgrade head` as a one-off task in private ECS subnets and reports the load balancer DNS name.
 
 The migration task reads the same `DATABASE_URL` or split `DATABASE_HOST`/`DATABASE_NAME`/`DATABASE_USER`/`DATABASE_PASSWORD` settings as the API. If migrations fail, inspect `/finguard/<project-environment>/api` in CloudWatch before retrying; a connection to `127.0.0.1` means an older backend image is still running the migration code.
 
-Requirements: Terraform 1.9+, AWS CLI, Docker, `jq`, Python 3, an AWS profile authorized for the listed Terraform resources and ECR/ECS operations, an issued ACM certificate ARN, and the exact `web_origin` in `demo.auto.tfvars`. S3 allows browser `PUT`/`GET`/`HEAD` only from that origin. This creates billable resources. Review each plan and AWS costs. If the OpenAI provider is enabled, populate the Terraform-created Secrets Manager secret with `OPENAI_API_KEY` before launching the services; never place the key in tfvars or a command-line argument.
+Requirements: Terraform 1.9+, AWS CLI, Docker, `jq`, Python 3, an AWS profile authorized for the listed Terraform resources and ECR/ECS operations, an issued ACM certificate ARN, and the exact `web_origin` in `demo.auto.tfvars`. S3 allows browser `PUT`/`GET`/`HEAD` only from that origin. This creates billable resources. Review each plan and AWS costs. The default OCR.space provider is intended only for synthetic showcase documents and is limited to 1 MB and three-page PDFs. It has no uptime guarantee; Engine 3 has a separate 1,000-request monthly quota. Select `ocr_provider = "textract"` to use AWS Textract and its conditional IAM grants. If the OpenAI provider is enabled, populate its Terraform-created secret before launching services; never put secret values in tfvars or command-line arguments.
 
 To remove the demo environment:
 
@@ -58,7 +58,7 @@ The database master password is generated and retained by RDS in its managed Sec
 
 ## Outputs and operations
 
-`terraform output` provides the VPC, bucket, queues, private DB endpoint and managed-secret ARN, Cognito IDs, ECR URLs, KMS key, optional ALB DNS name, and optional OpenAI secret ARN. Outputs do not reveal credential values. Treat state and output files as sensitive operational data even when individual values are identifiers.
+`terraform output` provides the VPC, bucket, queues, private DB endpoint and managed-secret ARN, Cognito IDs, ECR URLs, KMS key, optional ALB DNS name, and optional OpenAI and OCR.space secret ARNs. Outputs do not reveal credential values. Treat state and output files as sensitive operational data even when individual values are identifiers.
 
 One NAT gateway is used to limit demo cost; it is a single-AZ egress dependency. NAT processing/hours, the ALB, RDS, running Fargate tasks, CloudWatch ingestion/retention, storage, and KMS requests are the primary cost drivers. Use AWS Pricing Calculator with the selected region, task counts, database settings, traffic and retention values before deploying. The default small RDS/Fargate sizes are for evaluation, not a production capacity recommendation.
 

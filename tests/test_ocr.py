@@ -1,13 +1,19 @@
 import json
+from io import BytesIO
+from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 from finguard.ocr.normalize import normalize_ocr
 from finguard.ocr.provider import (
     MockTextractAdapter,
     OCRProviderError,
+    OCRSpaceAdapter,
     TextractAdapter,
+    get_ocr_provider,
 )
+from pypdf import PdfWriter
 
 
 @pytest.mark.parametrize(
@@ -196,3 +202,155 @@ def test_textract_table_analysis_returns_multiple_rows() -> None:
         "Bolts",
         "Nuts",
     ]
+
+
+def test_ocr_space_adapter_parses_markdown_tables_and_normalizes_multiple_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    pdf = BytesIO()
+    writer.write(pdf)
+    monkeypatch.setattr(
+        "finguard.ocr.provider.storage.read_document_bytes", lambda _key: pdf.getvalue()
+    )
+    response = httpx.Response(
+        200,
+        json={
+            "IsErroredOnProcessing": False,
+            "ParsedResults": [
+                {
+                    "ParsedText": (
+                        "PURCHASE ORDER\nPO No: PO-22\n"
+                        "| Item Description | Ordered Quantity | Unit Price | Amount |\n"
+                        "| --- | --- | --- | --- |\n"
+                        "| Bolts | 10 | 2.00 | 20.00 |\n| Nuts | 20 | 1.00 | 20.00 |"
+                    )
+                }
+            ],
+        },
+    )
+    request: dict[str, Any] = {}
+
+    def post(*args: Any, **kwargs: Any) -> httpx.Response:
+        request.update(kwargs)
+        return response
+
+    monkeypatch.setattr(httpx, "post", post)
+
+    result = OCRSpaceAdapter("test-secret").detect_text("bucket", "object-key", uuid4())
+    normalized, confidence = normalize_ocr(result)
+
+    assert result.provider == "ocr_space"
+    assert request["headers"] == {"apikey": "test-secret"}
+    assert request["data"]["OCREngine"] == "3"
+    assert normalized["document_number"] == "PO-22"
+    assert confidence["document_number"] is None
+    assert [item["description"] for item in json.loads(normalized["line_items"] or "[]")] == [
+        "Bolts",
+        "Nuts",
+    ]
+
+
+def test_ocr_space_rejects_files_over_free_limit_before_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "finguard.ocr.provider.storage.read_document_bytes", lambda _key: b"x" * 1_000_001
+    )
+    monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: pytest.fail("unexpected API call"))
+
+    with pytest.raises(OCRProviderError, match="ocr_space_file_too_large"):
+        OCRSpaceAdapter("test-secret").detect_text("bucket", "object-key", uuid4())
+
+
+def test_ocr_space_rejects_pdf_over_three_pages_before_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = PdfWriter()
+    for _ in range(4):
+        writer.add_blank_page(width=72, height=72)
+    pdf = BytesIO()
+    writer.write(pdf)
+    monkeypatch.setattr(
+        "finguard.ocr.provider.storage.read_document_bytes", lambda _key: pdf.getvalue()
+    )
+    monkeypatch.setattr(httpx, "post", lambda *_args, **_kwargs: pytest.fail("unexpected API call"))
+
+    with pytest.raises(OCRProviderError, match="ocr_space_page_limit_exceeded"):
+        OCRSpaceAdapter("test-secret").detect_text("bucket", "object-key", uuid4())
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_failure"),
+    [(429, "ocr_space_rate_limited"), (503, "ocr_space_response_invalid")],
+)
+def test_ocr_space_http_failures_are_typed(
+    monkeypatch: pytest.MonkeyPatch, status: int, expected_failure: str
+) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    pdf = BytesIO()
+    writer.write(pdf)
+    monkeypatch.setattr(
+        "finguard.ocr.provider.storage.read_document_bytes", lambda _key: pdf.getvalue()
+    )
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda *_args, **_kwargs: httpx.Response(
+            status, request=httpx.Request("POST", OCRSpaceAdapter.endpoint)
+        ),
+    )
+
+    with pytest.raises(OCRProviderError, match=expected_failure):
+        OCRSpaceAdapter("test-secret").detect_text("bucket", "object-key", uuid4())
+
+
+def test_ocr_space_api_error_is_typed_without_exposing_service_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    pdf = BytesIO()
+    writer.write(pdf)
+    monkeypatch.setattr(
+        "finguard.ocr.provider.storage.read_document_bytes", lambda _key: pdf.getvalue()
+    )
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda *_args, **_kwargs: httpx.Response(
+            200,
+            json={"IsErroredOnProcessing": True, "ErrorMessage": ["daily quota exceeded"]},
+        ),
+    )
+
+    with pytest.raises(OCRProviderError, match="ocr_space_rate_limited"):
+        OCRSpaceAdapter("test-secret").detect_text("bucket", "object-key", uuid4())
+
+
+def test_ocr_space_timeout_is_recoverable(monkeypatch: pytest.MonkeyPatch) -> None:
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    pdf = BytesIO()
+    writer.write(pdf)
+    monkeypatch.setattr(
+        "finguard.ocr.provider.storage.read_document_bytes", lambda _key: pdf.getvalue()
+    )
+
+    def timeout(*_args: Any, **_kwargs: Any) -> None:
+        raise httpx.TimeoutException("timed out")
+
+    monkeypatch.setattr(httpx, "post", timeout)
+    with pytest.raises(OCRProviderError, match="ocr_space_timeout"):
+        OCRSpaceAdapter("test-secret").detect_text("bucket", "object-key", uuid4())
+
+
+def test_configured_ocr_space_provider_is_selected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "finguard.ocr.provider.get_settings",
+        lambda: type("Settings", (), {"ocr_provider": "ocr_space", "ocr_space_api_key": "key"})(),
+    )
+
+    assert isinstance(get_ocr_provider(), OCRSpaceAdapter)

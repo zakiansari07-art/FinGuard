@@ -12,5 +12,6 @@ database_deletion_protection     = false
 skip_final_snapshot_on_destroy   = true
 llm_provider                     = "mock"
 embedding_provider               = "mock"
+ocr_provider                     = "ocr_space"
 llm_model       = "gpt-4o-mini"
 embedding_model = "text-embedding-3-small"
