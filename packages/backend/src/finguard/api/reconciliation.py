@@ -128,7 +128,9 @@ def create_purchase_order(
     if payload.case_id is not None:
         invoice_case = db.scalar(
             select(InvoiceCase).where(
-                InvoiceCase.id == payload.case_id, InvoiceCase.tenant_id == tenant_id
+                InvoiceCase.id == payload.case_id,
+                InvoiceCase.tenant_id == tenant_id,
+                InvoiceCase.status != "deleted",
             )
         )
         if invoice_case is None:
@@ -136,13 +138,42 @@ def create_purchase_order(
         if invoice_case.vendor_id not in (None, payload.vendor_id):
             raise HTTPException(status_code=409, detail="Case is linked to a different supplier")
         invoice_case.vendor_id = payload.vendor_id
-    if db.scalar(
-        select(PurchaseOrder.id).where(
+    existing_order = db.scalar(
+        select(PurchaseOrder).where(
             PurchaseOrder.tenant_id == tenant_id,
             func.lower(PurchaseOrder.number) == payload.number.strip().casefold(),
         )
-    ):
-        raise HTTPException(status_code=409, detail="Purchase order number already exists")
+    )
+    if existing_order is not None:
+        existing = _order_read(db, existing_order)
+        same_lines = len(existing.lines) == len(payload.lines) and all(
+            (
+                current.line_number,
+                current.item_code,
+                current.description,
+                current.ordered_quantity,
+                current.unit_price,
+                current.amount,
+            )
+            == (
+                incoming.line_number,
+                incoming.item_code,
+                incoming.description,
+                incoming.quantity,
+                incoming.unit_price,
+                incoming.amount,
+            )
+            for current, incoming in zip(existing.lines, payload.lines, strict=True)
+        )
+        if (
+            existing_order.vendor_id == payload.vendor_id
+            and existing_order.order_date == payload.order_date
+            and same_lines
+        ):
+            return existing
+        raise HTTPException(
+            status_code=409, detail="A different purchase order already uses this number"
+        )
     order = PurchaseOrder(
         tenant_id=tenant_id,
         vendor_id=payload.vendor_id,
@@ -236,6 +267,27 @@ def create_goods_receipt(
             status_code=422,
             detail="Every receipt line must reference a line on this purchase order",
         )
+    existing_receipt = db.scalar(
+        select(GoodsReceipt).where(
+            GoodsReceipt.tenant_id == tenant_id,
+            GoodsReceipt.purchase_order_id == order_id,
+            func.lower(GoodsReceipt.number) == payload.number.strip().casefold(),
+        )
+    )
+    if existing_receipt is not None:
+        existing = _receipt_read(db, existing_receipt)
+        existing_lines = {
+            line.purchase_order_line_id: line.received_quantity for line in existing.lines
+        }
+        incoming_lines = {
+            line.purchase_order_line_id: line.received_quantity for line in payload.lines
+        }
+        if (
+            existing_receipt.receipt_date == payload.receipt_date
+            and existing_lines == incoming_lines
+        ):
+            return existing
+        raise HTTPException(status_code=409, detail="A different GRN already uses this number")
     receipt = GoodsReceipt(
         tenant_id=tenant_id,
         purchase_order_id=order_id,

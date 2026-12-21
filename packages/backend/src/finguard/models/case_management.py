@@ -63,6 +63,11 @@ class Document(Base):
             ["invoice_cases.tenant_id", "invoice_cases.id"],
             name="fk_documents_tenant_case",
         ),
+        ForeignKeyConstraint(
+            ["tenant_id", "verified_by_id"],
+            ["memberships.tenant_id", "memberships.user_id"],
+            name="fk_documents_tenant_verifier",
+        ),
         CheckConstraint("byte_size >= 0", name="ck_documents_byte_size_nonnegative"),
         CheckConstraint(
             "status IN ('pending_upload', 'uploaded', 'queued', 'stored', 'failed', 'deleted')",
@@ -93,3 +98,5 @@ class Document(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    verified_by_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True))

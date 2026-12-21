@@ -76,3 +76,19 @@ def test_price_tolerance_boundary_is_inclusive() -> None:
         percentage_tolerance=Decimal("0"),
     )
     assert "UNIT_PRICE_MISMATCH" not in {item.code for item in result.findings}
+
+
+def test_description_matching_normalizes_multiplication_sign() -> None:
+    order = OrderLine(
+        "line-2", 2, "Standing desk (120×60 cm)", Decimal("1"), Decimal("100"), Decimal("100")
+    )
+    item = Line(1, "Standing desk (120x60 cm)", Decimal("1"), Decimal("100"), Decimal("100"))
+    result = reconcile(
+        [item],
+        [order],
+        [],
+        has_goods_receipts=False,
+        absolute_tolerance=Decimal("0.01"),
+        percentage_tolerance=Decimal("0"),
+    )
+    assert not any(finding.code == "INVOICE_ITEM_NOT_IN_PO" for finding in result.findings)

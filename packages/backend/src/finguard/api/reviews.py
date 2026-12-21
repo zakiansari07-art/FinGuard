@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from finguard.models import (
     ExtractionCorrection,
     ExtractionRun,
     InvoiceCase,
+    MembershipAuditEvent,
     ReconciliationRun,
     ValidationRun,
 )
@@ -24,6 +25,7 @@ from finguard.schemas.reviews import (
     DecisionCreate,
     DecisionRead,
     ReviewStatusRead,
+    WorkspaceAuditEventRead,
 )
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["reviews"])
@@ -273,3 +275,51 @@ def list_audit_events(
             .order_by(AuditEvent.event_order)
         ).all()
     )
+
+
+@router.get(
+    "/audit-events",
+    response_model=list[WorkspaceAuditEventRead],
+    dependencies=[Depends(read_tenant)],
+)
+def list_workspace_audit_events(
+    tenant_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+) -> list[WorkspaceAuditEventRead]:
+    document_events = db.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.tenant_id == tenant_id)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .limit(limit)
+    ).all()
+    membership_events = db.scalars(
+        select(MembershipAuditEvent)
+        .where(MembershipAuditEvent.tenant_id == tenant_id)
+        .order_by(MembershipAuditEvent.created_at.desc(), MembershipAuditEvent.id.desc())
+        .limit(limit)
+    ).all()
+    events = [
+        WorkspaceAuditEventRead(
+            id=f"document:{event.id}",
+            source="document",
+            event_type=event.event_type,
+            actor_id=event.actor_id,
+            created_at=event.created_at,
+            details=event.details,
+            document_id=event.document_id,
+        )
+        for event in document_events
+    ] + [
+        WorkspaceAuditEventRead(
+            id=f"membership:{event.id}",
+            source="membership",
+            event_type=event.event_type,
+            actor_id=event.actor_id,
+            created_at=event.created_at,
+            details=event.details,
+            target_user_id=event.target_user_id,
+        )
+        for event in membership_events
+    ]
+    return sorted(events, key=lambda event: (event.created_at, event.id), reverse=True)[:limit]

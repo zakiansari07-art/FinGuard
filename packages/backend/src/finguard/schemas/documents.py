@@ -25,6 +25,7 @@ class DocumentRead(BaseModel):
     status: str
     failure_code: str | None
     created_at: datetime
+    verified_at: datetime | None = None
 
 
 class UploadTarget(BaseModel):

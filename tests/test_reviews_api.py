@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,6 +11,7 @@ from finguard.models import (
     ExtractionRun,
     InvoiceCase,
     Membership,
+    MembershipAuditEvent,
     ReconciliationRun,
     Tenant,
     User,
@@ -257,3 +258,59 @@ def test_invoice_case_creator_cannot_approve(
         json={"decision": "approve", "reason": "Reviewed independently."},
     )
     assert response.status_code == 403
+
+
+def test_workspace_audit_feed_merges_scopes_orders_and_caps_events(
+    client: TestClient, db_session: Session, tenant: Tenant, user: User
+) -> None:
+    document = _document_with_analysis_inputs(db_session, tenant)
+    created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    db_session.add_all(
+        [
+            AuditEvent(
+                tenant_id=tenant.id,
+                document_id=document.id,
+                actor_id=user.id,
+                event_type="analysis_generated",
+                details={"index": index},
+                created_at=created_at + timedelta(seconds=index * 2),
+            )
+            for index in range(55)
+        ]
+        + [
+            MembershipAuditEvent(
+                tenant_id=tenant.id,
+                actor_id=user.id,
+                target_user_id=user.id,
+                event_type="member_role_changed",
+                details={"index": index},
+                created_at=created_at + timedelta(seconds=index * 2 + 1),
+            )
+            for index in range(55)
+        ]
+    )
+    foreign_tenant = Tenant(name="Other", slug=f"other-{uuid4().hex[:8]}")
+    db_session.add(foreign_tenant)
+    db_session.flush()
+    db_session.add(
+        MembershipAuditEvent(
+            tenant_id=foreign_tenant.id,
+            actor_id=user.id,
+            target_user_id=user.id,
+            event_type="member_removed",
+            details={},
+            created_at=created_at + timedelta(days=1),
+        )
+    )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/tenants/{tenant.id}/audit-events?limit=100")
+
+    assert response.status_code == 200, response.text
+    events = response.json()
+    assert len(events) == 100
+    assert {event["source"] for event in events} == {"document", "membership"}
+    timestamps = [event["created_at"] for event in events]
+    assert timestamps == sorted(timestamps, reverse=True)
+    assert all(event["source"] != "membership" or "target_user_id" in event for event in events)
+    assert client.get(f"/api/v1/tenants/{foreign_tenant.id}/audit-events").status_code == 403

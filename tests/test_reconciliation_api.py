@@ -49,6 +49,25 @@ def test_po_multiple_grns_and_reconciliation_are_saved(
     assert order_response.status_code == 201, order_response.text
     order = order_response.json()
     line_id = order["lines"][0]["id"]
+    repeated_order = client.post(
+        f"{base}/purchase-orders",
+        json={
+            "number": "PO-77",
+            "vendor_id": str(vendor.id),
+            "lines": [
+                {
+                    "line_number": 1,
+                    "item_code": "SKU-1",
+                    "description": "Industrial bolts",
+                    "quantity": "10",
+                    "unit_price": "25.00",
+                    "amount": "250.00",
+                }
+            ],
+        },
+    )
+    assert repeated_order.status_code == 201
+    assert repeated_order.json()["id"] == order["id"]
     duplicate_order = client.post(
         f"{base}/purchase-orders",
         json={
@@ -75,6 +94,16 @@ def test_po_multiple_grns_and_reconciliation_are_saved(
             },
         )
         assert receipt.status_code == 201, receipt.text
+        if number == "GRN-1":
+            repeated_receipt = client.post(
+                f"{base}/purchase-orders/{order['id']}/goods-receipts",
+                json={
+                    "number": number,
+                    "lines": [{"purchase_order_line_id": line_id, "received_quantity": quantity}],
+                },
+            )
+            assert repeated_receipt.status_code == 201
+            assert repeated_receipt.json()["id"] == receipt.json()["id"]
 
     response = client.post(
         f"{base}/documents/{document.id}/reconcile",

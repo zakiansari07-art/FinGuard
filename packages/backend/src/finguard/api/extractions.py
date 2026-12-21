@@ -164,7 +164,7 @@ def correct_extracted_field(
     db: Annotated[Session, Depends(get_session)],
     membership: Annotated[Membership, Depends(write_tenant)],
 ) -> ExtractionCorrection:
-    _document(db, tenant_id, document_id)
+    document = _document(db, tenant_id, document_id)
     run = db.scalar(
         select(ExtractionRun).where(
             ExtractionRun.id == run_id,
@@ -182,6 +182,8 @@ def correct_extracted_field(
         corrected_value=payload.value,
         created_by_id=membership.user_id,
     )
+    document.verified_at = None
+    document.verified_by_id = None
     db.add(correction)
     db.flush()
     db.add(

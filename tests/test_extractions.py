@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -30,6 +31,8 @@ def test_extraction_read_and_correction_preserve_ocr_output(
         byte_size=12,
         object_key=f"tenants/{tenant.id}/{uuid4()}",
         status="stored",
+        verified_at=datetime.now(UTC),
+        verified_by_id=user.id,
     )
     db_session.add(document)
     db_session.flush()
@@ -52,6 +55,7 @@ def test_extraction_read_and_correction_preserve_ocr_output(
         f"{base}/{run.id}/corrections/document_number", json={"value": "INV-1"}
     )
     assert correction.status_code == 201
+    assert db_session.get(Document, document.id).verified_at is None
     correction_again = client.post(
         f"{base}/{run.id}/corrections/document_number", json={"value": "INV-01"}
     )

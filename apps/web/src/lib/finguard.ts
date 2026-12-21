@@ -22,6 +22,7 @@ export type DocumentRecord = {
   status: string;
   failure_code: string | null;
   created_at: string;
+  verified_at?: string | null;
 };
 export type UploadTarget = {
   document_id: string;

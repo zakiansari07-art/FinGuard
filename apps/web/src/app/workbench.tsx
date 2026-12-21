@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   AnalysisRun,
   ApiError,
@@ -50,6 +52,17 @@ type DetailState = {
 };
 
 const SESSION_KEY = "finguard.local-session";
+type WorkspacePage = "dashboard" | "cases" | "reviews" | "admin" | "activity";
+type WorkspaceAuditEvent = {
+  id: string;
+  source: "document" | "membership";
+  event_type: string;
+  actor_id: string;
+  created_at: string;
+  details: Record<string, unknown>;
+  document_id?: string | null;
+  target_user_id?: string | null;
+};
 const EXTRACTION_FIELDS = [
   ["document_type", "Document type"],
   ["document_number", "Document number"],
@@ -136,6 +149,7 @@ function Icon({ name, size = 18 }: { name: string; size?: number }) {
     arrow: "M5 12h14 M12 5l7 7-7 7",
     check: "M20 6 9 17l-5-5",
     settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.5 2.6-.2-.1a1.7 1.7 0 0 0-1.9.1l-.2.1h-3l-.1-.2a1.7 1.7 0 0 0-1.6-1.1h-.2l-.2.1-2.6-1.5.1-.2a1.7 1.7 0 0 0-.1-1.9l-.1-.2v-3l.2-.1a1.7 1.7 0 0 0 1.1-1.6v-.2l-.1-.2 1.5-2.6.2.1a1.7 1.7 0 0 0 1.9-.1l.2-.1h3l.1.2a1.7 1.7 0 0 0 1.6 1.1h.2l.2-.1 2.6 1.5-.1.2a1.7 1.7 0 0 0 .1 1.9l.1.2v3z",
+    logout: "M10 17l5-5-5-5 M15 12H3 M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6",
   };
   return (
     <svg
@@ -166,7 +180,30 @@ function emptyDetail(): DetailState {
   };
 }
 
+function extractionFailureMessage(code: string | null): string {
+  const messages: Record<string, string> = {
+    ocr_space_timeout: "OCR.space did not respond in time. Retry in a moment or try again later.",
+    ocr_space_network_error: "FinGuard could not reach OCR.space. Check the connection and retry.",
+    ocr_space_rate_limited: "OCR.space's free quota or rate limit was reached. Wait and retry, or check your OCR.space quota.",
+    ocr_space_file_too_large: "OCR.space's free endpoint accepts files up to 1 MB. Use a smaller synthetic test file or select Textract.",
+    ocr_space_page_limit_exceeded: "OCR.space's free endpoint accepts up to 3 PDF pages. Use a shorter synthetic test file or select Textract.",
+    ocr_space_processing_failed: "OCR.space could not process this file. Check the file and retry later.",
+    ocr_space_results_missing: "OCR.space returned no extracted text. Check the document and retry.",
+  };
+  return messages[code ?? ""] ?? "Document extraction failed. Retry extraction or check the worker logs.";
+}
+
 export default function Workbench() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const routeParts = pathname.split("/").filter(Boolean);
+  const requestedPage = routeParts[0] as WorkspacePage | undefined;
+  const page: WorkspacePage = ["cases", "reviews", "admin", "activity"].includes(requestedPage ?? "")
+    ? requestedPage as WorkspacePage
+    : "dashboard";
+  const routeCaseId = page === "cases" ? routeParts[1] : undefined;
+  const routeDocumentId = page === "cases" ? routeParts[2] : page === "reviews" ? routeParts[1] : undefined;
+  const selectedDocumentId = routeDocumentId ?? "";
   const [session, setSession] = useState<LocalSession | null>(null);
   const [sessionReady, setSessionReady] = useState(false);
   const [userId, setUserId] = useState("");
@@ -194,8 +231,11 @@ export default function Workbench() {
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [reviews, setReviews] = useState<Record<string, ReviewStatus["state"]>>({});
+  const [activity, setActivity] = useState<WorkspaceAuditEvent[]>([]);
   const [selectedCaseId, setSelectedCaseId] = useState("");
-  const [selectedDocumentId, setSelectedDocumentId] = useState("");
+  const [expandedCaseId, setExpandedCaseId] = useState("");
+  const currentCaseId = routeCaseId || selectedCaseId;
+  const canWrite = session?.role === "admin" || session?.role === "member";
   const [detail, setDetail] = useState<DetailState>(emptyDetail);
   const [fieldEdits, setFieldEdits] = useState<Record<string, string>>({});
   const [invoiceLines, setInvoiceLines] = useState<InvoiceLineDraft[]>([]);
@@ -312,6 +352,15 @@ export default function Workbench() {
   );
 
   useEffect(() => {
+    if (!session || page !== "activity") return;
+    let active = true;
+    apiRequest<WorkspaceAuditEvent[]>(session, "/audit-events?limit=100")
+      .then((events) => { if (active) setActivity(events); })
+      .catch((error) => { if (active) setWorkspaceError(errorMessage(error)); });
+    return () => { active = false; };
+  }, [page, session]);
+
+  useEffect(() => {
     if (!session) return;
     // This effect synchronizes the remote workspace and owns its polling lifecycle.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -403,7 +452,7 @@ export default function Workbench() {
   }, [session, selectedDocumentId, refreshKey]);
 
   const selectedDocument = documents.find((document) => document.id === selectedDocumentId);
-  const selectedCase = cases.find((invoiceCase) => invoiceCase.id === selectedCaseId);
+  const selectedCase = cases.find((invoiceCase) => invoiceCase.id === currentCaseId);
   const selectedVendor = vendors.find((vendor) => vendor.id === selectedCase?.vendor_id);
   const selectedPo =
     purchaseOrders.find((order) => order.id === selectedPoId) ??
@@ -418,13 +467,15 @@ export default function Workbench() {
   const reviewState = detail.review?.state ?? "awaiting_analysis";
   const latestAnalysis = detail.analyses[0] ?? null;
   const extractionValues = detail.extraction?.effective_data ?? {};
-  const documentRows = useMemo(
-    () =>
-      documents
-        .filter((document) => !selectedCaseId || document.case_id === selectedCaseId)
-        .sort((left, right) => right.created_at.localeCompare(left.created_at)),
-    [documents, selectedCaseId],
-  );
+  const documentsByCase = useMemo(() => {
+    const grouped = new Map<string, DocumentRecord[]>();
+    for (const document of documents) {
+      const caseDocuments = grouped.get(document.case_id);
+      if (caseDocuments) caseDocuments.push(document);
+      else grouped.set(document.case_id, [document]);
+    }
+    return grouped;
+  }, [documents]);
 
   const signIn = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -545,8 +596,8 @@ export default function Workbench() {
     if (session?.accessToken) signOutCognito();
     sessionStorage.removeItem(SESSION_KEY);
     setSession(null);
-    setSelectedDocumentId("");
     setSelectedCaseId("");
+    router.push("/");
     setGlobalError("");
     setWorkspaceError("");
   };
@@ -587,13 +638,13 @@ export default function Workbench() {
       body: JSON.stringify({ vendor_id: caseVendorId || null }),
     });
     setSelectedCaseId(invoiceCase.id);
-    setSelectedDocumentId("");
     setShowCaseComposer(false);
+    router.push(`/cases/${invoiceCase.id}`);
     setNotice("Procurement case created. Upload its PO when available to begin the workflow.");
   };
 
   const uploadInvoice = async () => {
-    if (!session || !selectedCaseId || !uploadFile) return;
+    if (!session || !currentCaseId || !uploadFile) return;
     if (uploadFile.size > 20 * 1024 * 1024) throw new Error("Files must be 20 MiB or smaller.");
     const extension = uploadFile.name.split(".").pop()?.toLowerCase();
     const mediaType =
@@ -602,7 +653,7 @@ export default function Workbench() {
         extension ?? ""
       ] ?? "");
     if (!mediaType) throw new Error("Choose a PDF, JPG or PNG invoice.");
-    const target = await apiRequest<UploadTarget>(session, `/cases/${selectedCaseId}/documents`, {
+    const target = await apiRequest<UploadTarget>(session, `/cases/${currentCaseId}/documents`, {
       method: "POST",
       body: JSON.stringify({
         filename: uploadFile.name,
@@ -624,7 +675,11 @@ export default function Workbench() {
     if (!uploaded.ok) throw new Error(`Private file storage rejected the upload (HTTP ${uploaded.status}). Retry or contact your administrator.`);
     await apiRequest(session, `/documents/${target.document_id}/complete`, { method: "POST" });
     setUploadFile(null);
-    setSelectedDocumentId(target.document_id);
+    router.push(
+      uploadType === "invoice"
+        ? `/reviews/${target.document_id}`
+        : `/cases/${currentCaseId}/${target.document_id}`,
+    );
     setNotice(`${uploadType === "invoice" ? "Invoice" : uploadType === "purchase_order" ? "Purchase order" : "Goods receipt"} uploaded. OCR is running; verify extracted details before saving procurement evidence.`);
     await refreshWorkspace();
   };
@@ -656,6 +711,7 @@ export default function Workbench() {
       });
       if (!values.document_number || !lines.length) throw new Error("Verify the PO number and add at least one line item.");
       const order = await apiRequest<PurchaseOrder>(session, "/purchase-orders", { method: "POST", body: JSON.stringify({ number: values.document_number, vendor_id: vendor.id, case_id: selectedCase.id, order_date: parseDate(values.document_date ?? ""), lines }) });
+      await apiRequest<DocumentRecord>(session, `/documents/${selectedDocument.id}/verify`, { method: "POST" });
       setSelectedPoId(order.id);
       await refreshWorkspace();
       setNotice(`Verified PO ${order.number} saved. Upload its GRN when goods are received.`);
@@ -671,6 +727,7 @@ export default function Workbench() {
       });
       if (!values.document_number || !lines.length) throw new Error("Verify the GRN number and add at least one received line.");
       await apiRequest(session, `/purchase-orders/${order.id}/goods-receipts`, { method: "POST", body: JSON.stringify({ number: values.document_number, receipt_date: parseDate(values.document_date ?? ""), lines }) });
+      await apiRequest<DocumentRecord>(session, `/documents/${selectedDocument.id}/verify`, { method: "POST" });
       setSelectedPoId(order.id);
       await refreshWorkspace();
       setNotice(`Verified GRN ${values.document_number} saved against PO ${order.number}.`);
@@ -695,6 +752,22 @@ export default function Workbench() {
       });
     }
     setNotice(`${changed.length} correction${changed.length === 1 ? "" : "s"} saved. Rerun checks before analysis.`);
+  };
+
+  const deleteDocument = async (document: DocumentRecord) => {
+    if (!session || !window.confirm(`Delete ${document.filename}? Its private source file will be removed.`)) return;
+    await apiRequest(session, `/documents/${document.id}`, { method: "DELETE" });
+    if (selectedDocumentId === document.id) router.push(`/cases/${document.case_id}`);
+    setNotice("Document and its private source file deleted.");
+  };
+
+  const deleteCase = async (invoiceCase: InvoiceCase) => {
+    if (!session || !window.confirm("Delete this case and its uploaded documents?")) return;
+    await apiRequest(session, `/cases/${invoiceCase.id}`, { method: "DELETE" });
+    if (currentCaseId === invoiceCase.id) router.push("/cases");
+    setSelectedCaseId((current) => current === invoiceCase.id ? "" : current);
+    setExpandedCaseId((current) => current === invoiceCase.id ? "" : current);
+    setNotice("Case and its uploaded documents deleted.");
   };
 
   const createPurchaseOrder = async () => {
@@ -741,7 +814,7 @@ export default function Workbench() {
   };
 
   const recordFullReceipt = async () => {
-    if (!session || !selectedPo || !selectedPo.lines.length) return;
+    if (!session || !selectedPo || !selectedPo.lines.length || !window.confirm("This records the full ordered quantity for every PO line as another receipt. If a GRN is already recorded, cancel to avoid double-counting received quantities.")) return;
     const datePart = new Date().toISOString().slice(0, 10).replaceAll("-", "");
     await apiRequest(session, `/purchase-orders/${selectedPo.id}/goods-receipts`, {
       method: "POST",
@@ -789,10 +862,14 @@ export default function Workbench() {
 
   const startAnalysis = async () => {
     if (!session || !selectedDocumentId) return;
-    await apiRequest(session, `/documents/${selectedDocumentId}/analysis`, {
+    const analysis = await apiRequest<AnalysisRun>(session, `/documents/${selectedDocumentId}/analysis`, {
       method: "POST",
       body: JSON.stringify({ user_notes: analysisNotes || null }),
     });
+    if (analysis.status !== "completed") {
+      setGlobalError(`Analysis failed: ${analysis.failure_code ?? "The report could not be verified."}`);
+      return;
+    }
     setNotice("Analysis report generated for human review.");
   };
 
@@ -884,7 +961,7 @@ export default function Workbench() {
   }
 
   const statusTone = (value: string): string => {
-    if (["approved", "passed", "matched", "stored"].includes(value)) return "green";
+    if (["approved", "passed", "matched", "stored", "verified"].includes(value)) return "green";
     if (["pending", "queued", "review", "incomplete", "reanalysis_required"].includes(value)) return "amber";
     if (["failed", "rejected", "discrepancy", "error"].includes(value)) return "red";
     return "neutral";
@@ -908,6 +985,32 @@ export default function Workbench() {
   };
 
   const selectedPODocument = selectedPo ?? purchaseOrders.find((order) => order.number === extractionValues.purchase_order_number);
+  const pageTitles: Record<WorkspacePage, string> = {
+    dashboard: "Dashboard",
+    cases: "Cases",
+    reviews: "Reviews",
+    admin: "Administration",
+    activity: "Activity",
+  };
+  const pageDescriptions: Record<WorkspacePage, string> = {
+    dashboard: "A clear view of procurement work that needs attention.",
+    cases: "Upload purchase orders, receipts and invoices as they arrive.",
+    reviews: "Review invoice evidence and make the required human decision.",
+    admin: "Manage workspace access and approved company policies.",
+    activity: "Recent changes and decisions across this workspace.",
+  };
+  const reviewDocuments = documents.filter((document) => document.document_type === "invoice");
+  const openDocument = (document: DocumentRecord) => {
+    setExpandedCaseId(document.case_id);
+    setCaseVendorId(cases.find((invoiceCase) => invoiceCase.id === document.case_id)?.vendor_id ?? "");
+    setSelectedPoId("");
+    setInvoiceLines([]);
+    router.push(
+      document.document_type === "invoice"
+        ? `/reviews/${document.id}`
+        : `/cases/${document.case_id}/${document.id}`,
+    );
+  };
 
   return (
     <main className="app-shell">
@@ -915,25 +1018,25 @@ export default function Workbench() {
         <div className="sidebar-brand"><span className="brand-mark">F</span><span>FinGuard</span></div>
         <div className="workspace-label">WORKSPACE</div>
         <nav className="side-nav" aria-label="Main navigation">
-          <a href="#overview" className="nav-item active"><Icon name="grid" />Overview<span className="nav-dot" /></a>
-          <a href="#invoices" className="nav-item"><Icon name="file" />Invoices<span className="nav-count">{documents.length}</span></a>
-          <a href="#reviews" className="nav-item"><Icon name="shield" />Human review{currentCounts.reviews > 0 && <span className="nav-count attention">{currentCounts.reviews}</span>}</a>
-          <a href="#activity" className="nav-item"><Icon name="clock" />Audit history</a>
+          <Link href="/dashboard" aria-current={page === "dashboard" ? "page" : undefined} className={`nav-item ${page === "dashboard" ? "active" : ""}`}><Icon name="grid" />Dashboard</Link>
+          <Link href="/cases" aria-current={page === "cases" ? "page" : undefined} className={`nav-item ${page === "cases" ? "active" : ""}`}><Icon name="file" />Cases<span className="nav-count">{cases.length}</span></Link>
+          <Link href="/reviews" aria-current={page === "reviews" ? "page" : undefined} className={`nav-item ${page === "reviews" ? "active" : ""}`}><Icon name="shield" />Reviews{currentCounts.reviews > 0 && <span className="nav-count attention">{currentCounts.reviews}</span>}</Link>
+          {session.role === "admin" && <Link href="/admin" aria-current={page === "admin" ? "page" : undefined} className={`nav-item ${page === "admin" ? "active" : ""}`}><Icon name="settings" />Admin</Link>}
+          <Link href="/activity" aria-current={page === "activity" ? "page" : undefined} className={`nav-item ${page === "activity" ? "active" : ""}`}><Icon name="clock" />Activity</Link>
         </nav>
         <div className="sidebar-bottom">
-          <div className="stack-indicator"><span className="online-dot" /><span>Local services connected</span></div>
-          <button className="account-button" onClick={signOut} type="button">
+          <button className="account-button" onClick={signOut} type="button" aria-label="Sign out">
             <span className="avatar">{(session.email ?? session.userId ?? "U").slice(0, 1).toUpperCase()}</span>
             <span className="account-copy"><strong>{session.email ?? "Local user"}</strong><small>{session.role ?? (session.userId ? shortId(session.userId) : "Workspace member")}</small></span>
-            <Icon name="settings" size={16} />
+            <Icon name="logout" size={16} />
           </button>
         </div>
       </aside>
 
-      <section className="main-column" id="overview">
+      <section className="main-column">
         <header className="topbar">
-          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><strong>Overview</strong></div>
-          <div className="topbar-right"><span className="tenant-chip"><span className="tenant-dot" />Tenant <b>{shortId(session.tenantId)}</b></span><button className="button button-primary button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />New case</button></div>
+          <div className="breadcrumbs"><span>Workspace</span><span className="crumb-sep">/</span><strong>{pageTitles[page]}</strong></div>
+          <div className="topbar-right"><span className="tenant-chip"><span className="tenant-dot" />Workspace <b>{shortId(session.tenantId)}</b></span>{(page === "dashboard" || page === "cases") && <button className="button button-primary button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />New case</button>}</div>
         </header>
 
         <div className="page-content">
@@ -941,20 +1044,19 @@ export default function Workbench() {
           {notice && <div className="alert alert-success" role="status"><span>{notice}</span><button aria-label="Dismiss notice" onClick={() => setNotice("")}>×</button></div>}
 
           <div className="page-heading">
-            <div><span className="eyebrow">AP OPERATIONS · INDIA</span><h1>Invoice workspace</h1><p>Review evidence, run checks and keep every decision traceable.</p></div>
-            <button className="button button-secondary" type="button" onClick={() => void refreshWorkspace(true)} disabled={dashboardLoading}><Icon name="clock" size={16} />{dashboardLoading ? "Refreshing…" : "Refresh data"}</button>
+            <div><span className="eyebrow">AP OPERATIONS · INDIA</span><h1>{pageTitles[page]}</h1><p>{pageDescriptions[page]}</p></div>
           </div>
 
           {workspaceError && <div className="alert alert-error" role="alert">{workspaceError}</div>}
 
-          <div className="metrics-grid">
+          {page === "dashboard" && <div className="metrics-grid">
             <Metric label="Procurement cases" value={currentCounts.cases} note="PO → GRN → invoice" icon="grid" tone="violet" />
             <Metric label="Documents" value={currentCounts.documents} note="All supported files" icon="file" tone="blue" />
             <Metric label="Processing" value={currentCounts.processing} note="Waiting for OCR" icon="clock" tone="amber" />
             <Metric label="Awaiting review" value={currentCounts.reviews} note="Human decision required" icon="shield" tone="green" />
-          </div>
+          </div>}
 
-          {showCaseComposer && (
+          {(page === "dashboard" || page === "cases") && showCaseComposer && (
             <section className="composer-card" aria-labelledby="new-case-title">
               <div className="composer-heading"><div><span className="eyebrow">START A WORKFLOW</span><h2 id="new-case-title">Create procurement case</h2><p>Open the case when the PO is available. Add documents as the transaction progresses.</p></div><button className="icon-button" aria-label="Close" onClick={() => setShowCaseComposer(false)}>×</button></div>
               <div className="composer-grid">
@@ -966,43 +1068,58 @@ export default function Workbench() {
             </section>
           )}
 
-          <div className="content-grid">
+          {page === "dashboard" && <section className="dashboard-card panel">
+            <div className="panel-heading"><div><h2>Work in progress</h2><p>Open a document to continue extraction verification or invoice review.</p></div><Link className="button button-secondary button-sm" href="/cases">View cases</Link></div>
+            {documents.length ? <div className="dashboard-documents">{documents.slice(0, 5).map((document) => <button className="dashboard-document" key={document.id} type="button" onClick={() => openDocument(document)}><span className="file-icon"><Icon name="file" size={17} /></span><span><strong>{fieldFromFilename(document.filename, "Document")}</strong><small>{document.document_type.replaceAll("_", " ")} · {dateLabel(document.created_at)}</small></span><Badge tone={statusTone(document.failure_code ? "failed" : document.status)}>{document.failure_code ? "Failed" : labelStatus(document.status)}</Badge></button>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="file" size={22} /></span><strong>No cases yet</strong><span>Create a case to start with a purchase order.</span></div>}
+          </section>}
+
+          {page === "cases" && <div className="content-grid">
             <section className="panel invoice-panel" id="invoices">
-              <div className="panel-heading"><div><h2>Case documents</h2><p>Open a PO, GRN or invoice to verify its extracted fields.</p></div><button className="button button-quiet button-sm" onClick={() => setShowCaseComposer(true)} type="button"><Icon name="plus" size={15} />Add case</button></div>
-              {dashboardLoading && !documents.length ? <div className="empty-state"><span className="loading-ring" />Loading tenant records…</div> : documents.length === 0 ? <div className="empty-state"><span className="empty-icon"><Icon name="file" size={22} /></span><strong>No case documents yet</strong><span>Create a procurement case and upload the PO to start.</span><button className="button button-primary button-sm" type="button" onClick={() => setShowCaseComposer(true)}><Icon name="plus" size={15} />Create first case</button></div> : <div className="table-wrap"><table><thead><tr><th>Document / supplier</th><th>Case status</th><th>Processing</th><th>Uploaded</th><th></th></tr></thead><tbody>{documentRows.map((document) => {
-                const invoiceCase = cases.find((item) => item.id === document.case_id);
-                const vendor = vendors.find((item) => item.id === invoiceCase?.vendor_id);
-                const review = reviews[document.id] ?? "awaiting_analysis";
-                return <tr key={document.id} className={selectedDocumentId === document.id ? "selected-row" : ""} onClick={() => { setSelectedCaseId(document.case_id); setCaseVendorId(invoiceCase?.vendor_id ?? ""); setSelectedDocumentId(document.id); setSelectedPoId(""); setInvoiceLines([]); }} tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter") { setSelectedCaseId(document.case_id); setSelectedDocumentId(document.id); } }}>
-                  <td><div className="invoice-cell"><span className="file-icon"><Icon name="file" size={17} /></span><span><strong>{document.document_type === "purchase_order" ? "PO" : document.document_type === "goods_receipt" ? "GRN" : "Invoice"}: {fieldFromFilename(document.filename, "Document")}</strong><small>{vendor?.name ?? "Supplier not linked"}</small></span></div></td>
-                  <td><Badge tone={statusTone(document.failure_code ? "failed" : document.status)}>{document.failure_code ? "Failed" : labelStatus(document.status)}</Badge></td>
-                  <td><Badge tone={statusTone(document.document_type === "invoice" ? review : document.status === "stored" ? "needs_verification" : document.status)}>{document.document_type === "invoice" ? labelStatus(review) : document.status === "stored" ? "Needs verification" : labelStatus(document.status)}</Badge></td>
-                  <td className="date-cell">{dateLabel(document.created_at)}</td>
-                  <td><button className="row-action" type="button" aria-label={`Open ${document.filename}`}><Icon name="arrow" size={16} /></button></td>
-                </tr>;
-              })}</tbody></table></div>}
+              <div className="panel-heading"><div><h2>Cases ({cases.length})</h2><p>Expand a case to open or delete its documents.</p></div></div>
+              {dashboardLoading && !cases.length ? <div className="empty-state"><span className="loading-ring" />Loading cases…</div> : cases.length === 0 ? <div className="empty-state"><span className="empty-icon"><Icon name="file" size={22} /></span><strong>No cases yet</strong><span>Create a procurement case and upload the PO to start.</span></div> : <div className="case-list">{cases.map((invoiceCase) => {
+                const caseDocs = documentsByCase.get(invoiceCase.id) ?? [];
+                const isExpanded = (expandedCaseId || routeCaseId) === invoiceCase.id;
+                const vendor = vendors.find((item) => item.id === invoiceCase.vendor_id);
+                return <article className={`case-card ${isExpanded ? "expanded" : ""}`} key={invoiceCase.id}>
+                  <div className="case-card-heading">
+                    <button className="case-expand" type="button" aria-expanded={isExpanded} onClick={() => { setExpandedCaseId(isExpanded ? "" : invoiceCase.id); router.push(isExpanded ? "/cases" : `/cases/${invoiceCase.id}`); }}>
+                    <span className="case-expand-mark" aria-hidden="true">{isExpanded ? "−" : "+"}</span>
+                      <span className="case-heading-copy"><strong>{vendor?.name ?? "Unlinked supplier"}</strong><small>Case {shortId(invoiceCase.id)} · {caseDocs.length} document{caseDocs.length === 1 ? "" : "s"}</small></span>
+                      <Badge tone={invoiceCase.status === "open" ? "blue" : "neutral"}>{labelStatus(invoiceCase.status)}</Badge>
+                    </button>
+                    {canWrite && <button className="button button-danger-outline button-sm" type="button" disabled={!!busy} onClick={() => void runAction("case-delete", () => deleteCase(invoiceCase))}>Delete case</button>}
+                  </div>
+                  {isExpanded && <div className="case-document-list">{caseDocs.length ? caseDocs.map((document) => {
+                    const review = reviews[document.id] ?? "awaiting_analysis";
+                    const processing = document.document_type === "invoice" ? review : document.verified_at ? "verified" : document.status === "stored" ? "needs_verification" : document.status;
+                    return <div className={`case-document-row ${selectedDocumentId === document.id ? "selected" : ""}`} key={document.id}>
+                      <button type="button" className="case-document-open" onClick={() => openDocument(document)}><span className="file-icon"><Icon name="file" size={16} /></span><span><strong>{document.document_type === "purchase_order" ? "PO" : document.document_type === "goods_receipt" ? "GRN" : "Invoice"}: {fieldFromFilename(document.filename, "Document")}</strong><small>{dateLabel(document.created_at)}</small></span><Badge tone={statusTone(processing)}>{labelStatus(processing)}</Badge></button>
+                      {canWrite && <button className="button button-danger-outline button-sm" type="button" disabled={!!busy} onClick={() => void runAction("document-delete", () => deleteDocument(document))}>Delete</button>}
+                    </div>;
+                  }) : <div className="empty-inline case-empty">No documents uploaded to this case.</div>}</div>}
+                </article>;
+              })}</div>}
             </section>
 
             <aside className="panel side-panel">
-              <div className="panel-heading compact"><div><h2>Control center</h2><p>Built into every invoice review</p></div><span className="control-icon"><Icon name="shield" size={19} /></span></div>
-              <div className="control-list">
-                <div className="control-row"><span className="control-mark green-mark"><Icon name="check" size={14} /></span><div><strong>Deterministic checks</strong><small>GST, arithmetic and supplier rules</small></div></div>
-                <div className="control-row"><span className="control-mark blue-mark"><Icon name="file" size={14} /></span><div><strong>Evidence-linked analysis</strong><small>Policy references stay traceable</small></div></div>
-                <div className="control-row"><span className="control-mark amber-mark"><Icon name="shield" size={14} /></span><div><strong>Human decision required</strong><small>AI never approves or pays</small></div></div>
-              </div>
-              <div className="control-foot"><span className="online-dot" />Backend authorization remains authoritative</div>
+              <div className="panel-heading compact"><div><h2>Upload a document</h2><p>Recommended order: PO → GRN → invoice.</p></div></div>
               <div className="upload-card">
-                <div className="upload-heading"><div><strong>Upload case document</strong><small>Recommended order: PO → GRN → invoice. Upload each as it arrives, then verify extracted details. PDF, JPG or PNG · up to 20 MiB</small></div></div>
-                <label className="field upload-case"><span>Invoice case</span><select value={selectedCaseId} onChange={(event) => setSelectedCaseId(event.target.value)}><option value="">Select case</option>{cases.map((invoiceCase) => <option key={invoiceCase.id} value={invoiceCase.id}>{shortId(invoiceCase.id)} · {vendors.find((vendor) => vendor.id === invoiceCase.vendor_id)?.name ?? "Unlinked supplier"}</option>)}</select></label>
+                <div className="upload-heading"><div><strong>Upload and verify as documents arrive</strong><small>PDF, JPG or PNG · up to 20 MiB</small></div></div>
+                <label className="field upload-case"><span>Invoice case</span><select value={currentCaseId} onChange={(event) => { setSelectedCaseId(event.target.value); router.push(event.target.value ? `/cases/${event.target.value}` : "/cases"); }}><option value="">Select case</option>{cases.map((invoiceCase) => <option key={invoiceCase.id} value={invoiceCase.id}>{shortId(invoiceCase.id)} · {vendors.find((vendor) => vendor.id === invoiceCase.vendor_id)?.name ?? "Unlinked supplier"}</option>)}</select></label>
                 <label className="field"><span>Document type</span><select value={uploadType} onChange={(event) => setUploadType(event.target.value as typeof uploadType)}><option value="purchase_order">Purchase order</option><option value="goods_receipt">Goods receipt (GRN)</option><option value="invoice">Supplier invoice</option></select></label>
                 <label className="upload-input"><Icon name="upload" size={15} /><span>{uploadFile?.name ?? `Choose ${uploadType === "purchase_order" ? "PO" : uploadType === "goods_receipt" ? "GRN" : "invoice"} file`}</span><input type="file" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={(event) => setUploadFile(event.target.files?.[0] ?? null)} /></label>
-                <div className="upload-actions"><button className="button button-primary button-sm" type="button" disabled={!uploadFile || !selectedCaseId || !!busy} onClick={() => void runAction("upload", uploadInvoice)}><Icon name="upload" size={14} />{busy === "upload" ? "Uploading…" : "Upload securely"}</button></div>
+                <div className="upload-actions"><button className="button button-primary button-sm" type="button" disabled={!uploadFile || !currentCaseId || !!busy} onClick={() => void runAction("upload", uploadInvoice)}><Icon name="upload" size={14} />{busy === "upload" ? "Uploading…" : "Upload securely"}</button></div>
                 <a className="synthetic-link" href="/demo-invoice.pdf" download><Icon name="file" size={13} />Download synthetic demo invoice</a>
               </div>
             </aside>
-          </div>
+          </div>}
 
-          {session.role === "admin" && <section className="admin-grid" aria-label="Workspace administration">
+          {page === "reviews" && <section className="panel reviews-list">
+            <div className="panel-heading"><div><h2>Invoice reviews</h2><p>{reviewDocuments.length} invoices in this workspace</p></div></div>
+            {reviewDocuments.length ? <div className="review-queue">{reviewDocuments.map((document) => <button className="review-queue-row" type="button" key={document.id} onClick={() => openDocument(document)}><span className="file-icon"><Icon name="file" size={17} /></span><span className="review-queue-copy"><strong>{fieldFromFilename(document.filename, "Invoice")}</strong><small>{vendors.find((vendor) => vendor.id === cases.find((invoiceCase) => invoiceCase.id === document.case_id)?.vendor_id)?.name ?? "Supplier not linked"}</small></span><Badge tone={statusTone(document.failure_code ? "failed" : reviews[document.id] ?? document.status)}>{document.failure_code ? "Failed" : labelStatus(reviews[document.id] ?? document.status)}</Badge><Icon name="arrow" size={16} /></button>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="shield" size={22} /></span><strong>No invoices to review</strong><span>Invoices appear here after they are uploaded to a case.</span><Link className="button button-secondary button-sm" href="/cases">Go to cases</Link></div>}
+          </section>}
+
+          {page === "admin" && session.role === "admin" && <section className="admin-grid" aria-label="Workspace administration">
             <section className="panel admin-panel"><div className="panel-heading"><div><h2>Workspace members</h2><p>Invite users and manage tenant roles.</p></div></div>
               <form className="member-invite" onSubmit={(event) => { event.preventDefault(); void runAction("member-invite", () => inviteWorkspaceMember(event)); }}><label className="field"><span>Email invitation</span><input required type="email" value={memberEmail} onChange={(event) => setMemberEmail(event.target.value)} /></label><label className="field"><span>Role</span><select value={memberRole} onChange={(event) => setMemberRole(event.target.value)}><option value="member">Member</option><option value="approver">Approver</option><option value="admin">Admin</option></select></label><button className="button button-primary" type="submit">Invite user</button></form>
               <div className="member-list">{members.map((member) => <div className="member-row" key={member.user_id}><span>{member.email}</span><select aria-label={`Role for ${member.email}`} value={member.role} onChange={(event) => void runAction("member-role", () => updateWorkspaceMember(member, event.target.value))}><option value="member">Member</option><option value="approver">Approver</option><option value="admin">Admin</option></select><button className="button button-danger-outline button-sm" type="button" disabled={members.length === 1} onClick={() => void runAction("member-remove", () => removeWorkspaceMember(member))}>Remove</button></div>)}</div>
@@ -1014,10 +1131,11 @@ export default function Workbench() {
               <div className="policy-admin-list">{policyRecords.map((policy) => <div className="member-row" key={policy.id}><span>{policy.title} · v{policy.version} · {policy.status}</span>{policy.status === "draft" && <button className="button button-secondary button-sm" type="button" onClick={() => void runAction("policy-approve", () => approvePolicy(policy.id))}>Approve</button>}</div>)}</div>
             </section>
           </section>}
+          {page === "admin" && session.role !== "admin" && <div className="alert alert-error" role="alert">Workspace administration is available to admins only.</div>}
 
-          {selectedDocument && <section className="review-workspace" id="reviews">
+          {(page === "cases" || page === "reviews") && selectedDocument && <section className="review-workspace">
             <div className="review-header">
-              <div className="review-title"><button className="back-link" type="button" onClick={() => setSelectedDocumentId("")}>← All case documents</button><div className="review-document-title"><span className="file-icon large"><Icon name="file" size={18} /></span><div><span className="eyebrow">{selectedDocument.document_type === "purchase_order" ? "PURCHASE ORDER REVIEW" : selectedDocument.document_type === "goods_receipt" ? "GOODS RECEIPT REVIEW" : "INVOICE REVIEW"}</span><h2>{fieldEdits.document_number || selectedDocument.filename}</h2><p>{selectedVendor?.name ?? fieldEdits.vendor_name ?? "Supplier not linked"} <span>·</span> {selectedDocument.document_type === "invoice" ? money(fieldEdits.total_amount) : "Verify extracted details"}</p></div></div></div>
+              <div className="review-title"><Link className="back-link" href={page === "reviews" ? "/reviews" : "/cases"}>← {page === "reviews" ? "All reviews" : "All cases"}</Link><div className="review-document-title"><span className="file-icon large"><Icon name="file" size={18} /></span><div><span className="eyebrow">{selectedDocument.document_type === "purchase_order" ? "PURCHASE ORDER REVIEW" : selectedDocument.document_type === "goods_receipt" ? "GOODS RECEIPT REVIEW" : "INVOICE REVIEW"}</span><h2>{fieldEdits.document_number || selectedDocument.filename}</h2><p>{selectedVendor?.name ?? fieldEdits.vendor_name ?? "Supplier not linked"} <span>·</span> {selectedDocument.document_type === "invoice" ? money(fieldEdits.total_amount) : "Verify extracted details"}</p></div></div></div>
               <div className="review-header-actions"><Badge tone={statusTone(selectedDocument.document_type === "invoice" ? reviewState : detail.extraction?.status === "succeeded" ? "needs_verification" : selectedDocument.status)}>{selectedDocument.document_type === "invoice" ? labelStatus(reviewState) : detail.extraction?.status === "succeeded" ? "Needs verification" : labelStatus(selectedDocument.status)}</Badge>{detail.downloadUrl && <a className="button button-secondary button-sm" href={detail.downloadUrl} target="_blank" rel="noreferrer">View source file <Icon name="arrow" size={14} /></a>}</div>
             </div>
 
@@ -1029,7 +1147,7 @@ export default function Workbench() {
               <Stage label="Human review" done={reviewState === "approved" || reviewState === "rejected"} active={reviewState === "pending"} number="05" />
             </div> : <div className="step-strip"><Stage label="Upload" done={selectedDocument.status === "stored" || selectedDocument.status === "queued"} active={selectedDocument.status === "queued"} number="01" /><Stage label="OCR extract" done={detail.extraction?.status === "succeeded"} active={selectedDocument.status === "queued"} number="02" /><Stage label="Verify and save evidence" done={false} active={detail.extraction?.status === "succeeded"} number="03" /></div>}
 
-            {detailLoading ? <div className="empty-state detail-loading"><span className="loading-ring" />Loading invoice evidence…</div> : selectedDocument.failure_code ? <div className="alert alert-error">Processing failed: {selectedDocument.failure_code}. Check the worker and retry after resolving the issue.</div> : selectedDocument.status !== "stored" ? <div className="processing-card"><span className="loading-ring" /><div><strong>Secure processing in progress</strong><p>The worker is checking the uploaded file, extracting fields and redacting OCR text. This panel refreshes automatically.</p><Badge tone={statusTone(selectedDocument.status)}>{labelStatus(selectedDocument.status)}</Badge></div></div> : !detail.extraction ? <div className="alert alert-warning">The document is stored, but no extraction run is available yet. Refresh in a moment or check worker logs.</div> : <div className="review-grid">
+            {detailLoading ? <div className="empty-state detail-loading"><span className="loading-ring" />Loading document evidence…</div> : selectedDocument.failure_code ? <div className="alert alert-error">Processing failed: {selectedDocument.failure_code}. Check the worker and retry after resolving the issue.</div> : detail.extraction?.status === "failed" ? <div className="alert alert-error extraction-error"><div><strong>OCR extraction failed</strong><p>{extractionFailureMessage(detail.extraction.failure_code)}</p></div><button className="button button-secondary button-sm" type="button" disabled={!!busy} onClick={() => void runAction("extraction-retry", async () => { if (!session || !selectedDocumentId) return; await apiRequest(session, `/documents/${selectedDocumentId}/extractions/retry`, { method: "POST" }); setNotice("Extraction retry queued. This panel will refresh as it completes."); })}>{busy === "extraction-retry" ? "Retrying…" : "Retry extraction"}</button></div> : detail.extraction?.status === "queued" || detail.extraction?.status === "running" ? <div className="processing-card"><span className="loading-ring" /><div><strong>Extraction is running</strong><p>The worker is processing the uploaded document. This panel refreshes automatically.</p><Badge tone={statusTone(detail.extraction.status)}>{labelStatus(detail.extraction.status)}</Badge></div></div> : selectedDocument.status !== "stored" ? <div className="processing-card"><span className="loading-ring" /><div><strong>Secure processing in progress</strong><p>The worker is checking the uploaded file, extracting fields and redacting OCR text. This panel refreshes automatically.</p><Badge tone={statusTone(selectedDocument.status)}>{labelStatus(selectedDocument.status)}</Badge></div></div> : !detail.extraction ? <div className="alert alert-warning">The document is stored, but no extraction run is available yet. Refresh in a moment or check worker logs.</div> : <div className="review-grid">
               <div className="review-main">
                 <section className="panel evidence-panel">
                   <div className="section-heading"><div><span className="section-kicker">01 · SOURCE REVIEW</span><h3>Extracted {selectedDocument.document_type === "purchase_order" ? "PO" : selectedDocument.document_type === "goods_receipt" ? "GRN" : "invoice"} fields</h3><p>Verify values against the original. Saving procurement evidence records your corrections first.</p></div><Badge tone={statusTone(detail.extraction.status)}>{labelStatus(detail.extraction.status)}</Badge></div>
@@ -1039,7 +1157,7 @@ export default function Workbench() {
                     {selectedDocument.document_type === "goods_receipt" && !selectedPo && <div className="alert alert-warning">Upload and verify the referenced PO first so GRN rows can be matched to PO lines.</div>}
                     {procurementLines.map((line, index) => <div className="line-row procurement-review-row" key={`procurement-${index}`}><span className="line-number">{String(index + 1).padStart(2, "0")}</span><input aria-label={`Line ${index + 1} description`} placeholder="Description" value={line.description} onChange={(event) => updateProcurementLine(index, "description", event.target.value)} />{selectedDocument.document_type === "purchase_order" ? <><input aria-label={`Line ${index + 1} quantity`} inputMode="decimal" placeholder="Quantity" value={line.quantity} onChange={(event) => updateProcurementLine(index, "quantity", event.target.value)} /><input aria-label={`Line ${index + 1} unit price`} inputMode="decimal" placeholder="Unit price" value={line.unit_price} onChange={(event) => updateProcurementLine(index, "unit_price", event.target.value)} /><input aria-label={`Line ${index + 1} amount`} inputMode="decimal" placeholder="Amount" value={line.amount} onChange={(event) => updateProcurementLine(index, "amount", event.target.value)} /></> : <><select aria-label={`Match GRN line ${index + 1} to a PO line`} value={line.purchase_order_line_id || selectedPo?.lines.find((poLine) => poLine.description.toLowerCase() === line.description.toLowerCase())?.id || ""} onChange={(event) => updateProcurementLine(index, "purchase_order_line_id", event.target.value)}><option value="">Match PO line</option>{selectedPo?.lines.map((poLine) => <option key={poLine.id} value={poLine.id}>{poLine.description}</option>)}</select><input aria-label={`Line ${index + 1} received quantity`} inputMode="decimal" placeholder="Received qty" value={line.received_quantity} onChange={(event) => updateProcurementLine(index, "received_quantity", event.target.value)} /></>}{procurementLines.length > 1 && <button className="text-button" type="button" aria-label={`Remove line ${index + 1}`} onClick={() => setProcurementLines((current) => current.filter((_, row) => row !== index))}>Remove</button>}</div>)}
                   </div>}
-                  <div className="section-actions"><span className="inline-note">Original OCR and uploaded file stay unchanged.</span>{selectedDocument.document_type === "invoice" ? <button className="button button-secondary" type="button" disabled={!!busy} onClick={() => void runAction("corrections", saveCorrections)}>{busy === "corrections" ? "Saving…" : "Save corrections"}</button> : <button className="button button-primary" type="button" disabled={!!busy} onClick={() => void runAction("procurement-save", saveVerifiedProcurement)}>{busy === "procurement-save" ? "Saving…" : `Verify and save ${selectedDocument.document_type === "purchase_order" ? "PO" : "GRN"}`}</button>}</div>
+                  <div className="section-actions"><span className="inline-note">Original OCR and uploaded file stay unchanged.</span>{selectedDocument.document_type === "invoice" ? <button className="button button-secondary" type="button" disabled={!!busy} onClick={() => void runAction("corrections", saveCorrections)}>{busy === "corrections" ? "Saving…" : "Save corrections"}</button> : <button className="button button-primary" type="button" disabled={!!busy} onClick={() => void runAction("procurement-save", saveVerifiedProcurement)}>{busy === "procurement-save" ? "Saving…" : selectedDocument.verified_at ? `Save changes and verify ${selectedDocument.document_type === "purchase_order" ? "PO" : "GRN"}` : `Verify and save ${selectedDocument.document_type === "purchase_order" ? "PO" : "GRN"}`}</button>}</div>
                 </section>
 
                 {selectedDocument.document_type === "invoice" && <>
@@ -1085,6 +1203,11 @@ export default function Workbench() {
             </div>}
           </section>}
 
+          {page === "activity" && <section className="panel activity-panel">
+            <div className="panel-heading"><div><h2>Recent workspace activity</h2><p>Showing up to 100 document and membership events.</p></div></div>
+            {activity.length ? <div className="activity-list">{activity.map((event) => <article className="activity-row" key={event.id}><span className={`activity-icon ${event.source}`}><Icon name={event.source === "membership" ? "settings" : "file"} size={16} /></span><div className="activity-copy"><strong>{event.event_type.replaceAll("_", " ")}</strong><small>{event.source === "membership" ? "Workspace access" : "Document activity"}{event.document_id ? ` · ${shortId(event.document_id)}` : ""}</small><span>{Object.entries(event.details).filter(([, value]) => typeof value === "string" || typeof value === "number").map(([key, value]) => `${key.replaceAll("_", " ")}: ${String(value)}`).join(" · ")}</span></div><time dateTime={event.created_at}>{dateLabel(event.created_at)}</time></article>)}</div> : <div className="empty-state"><span className="empty-icon"><Icon name="clock" size={22} /></span><strong>No activity yet</strong><span>Document changes and workspace access updates will appear here.</span></div>}
+          </section>}
+
           <footer className="page-footer"><span>FinGuard · AP control for India</span><span>Private documents · Human decision required · No payment execution</span></footer>
         </div>
       </section>
@@ -1116,6 +1239,8 @@ function labelStatus(status: string): string {
     uploaded: "Uploaded",
     queued: "Processing",
     stored: "Stored",
+    verified: "Verified",
+    open: "Open",
     failed: "Failed",
     awaiting_analysis: "Awaiting analysis",
     analysis_failed: "Analysis failed",

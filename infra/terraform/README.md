@@ -36,7 +36,7 @@ From the repository root:
 The script uses the active AWS CLI profile/credentials and then:
 
 1. Checks the selected account and region, initializes Terraform, and shows a plan. On first use it applies only the infrastructure/ECR foundation after you type `yes`.
-2. If `ocr_provider = "ocr_space"`, creates the API-key secret if needed and prompts for the key without echoing it. If either `llm_provider` or `embedding_provider` is `openai`, it does the same for the OpenAI API key. Both values are written directly to Secrets Manager and never enter Terraform state. Builds backend and web images for x86_64, logs in to ECR, and pushes uniquely tagged images. Cognito public IDs and the API's Cloud Map DNS name (for example, `api.finguard-demo.internal`) are passed to the web image at build time.
+2. If `ocr_provider = "ocr_space"`, creates the API-key secret if needed and prompts for the key without echoing it. If either `llm_provider` or `embedding_provider` is `openai`, it does the same for the OpenAI API key. Secret names use Terraform-generated unique suffixes so a previous secret awaiting deletion does not block a later deployment. Both values are written directly to Secrets Manager and never enter Terraform state. Builds backend and web images for x86_64, logs in to ECR, and pushes uniquely tagged images. Cognito public IDs and the API's Cloud Map DNS name (for example, `api.finguard-demo.internal`) are passed to the web image at build time.
 3. Shows a second plan and waits for another `yes` before enabling the ALB and ECS services.
 4. Runs `alembic upgrade head` as a one-off task in private ECS subnets and reports the load balancer DNS name.
 

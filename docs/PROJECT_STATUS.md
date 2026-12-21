@@ -560,6 +560,12 @@ After each milestone, record its status/date, completed deliverables, changed fi
 
 The AWS deploy script now prompts for the OpenAI API key, without echoing it, when either the LLM or embedding provider is set to OpenAI. It creates the existing Terraform-managed secret if needed and writes the `OPENAI_API_KEY` JSON field directly to Secrets Manager without placing the secret value in Terraform state. Deploy guidance documents the prompt. `bash -n scripts/aws-demo.sh`, Ruff, and Terraform formatting checks passed; AWS was not contacted.
 
+### Secrets Manager scheduled-deletion collision fix
+
+**Changes:** OpenAI and OCR.space secret resources now use Terraform `name_prefix` values, which add unique suffixes and avoid name conflicts when a secret from a previous deployment is pending deletion. The AWS deployment guide documents the generated suffix behavior. Existing provider/task wiring continues to use each secret ARN, so no task-definition change is required.
+
+**Checks:** Terraform formatting, deployment script syntax, and `git diff --check` passed. Terraform validation was attempted but could not load the AWS provider schema locally. No live AWS plan or deployment was run.
+
 ### Lightweight, finding-aware policy RAG — `improve-rag`
 
 **Status:** Implemented and checked.
@@ -572,3 +578,38 @@ The AWS deploy script now prompts for the OpenAI API key, without echoing it, wh
 **Checks:** Full backend suite against temporary PostgreSQL and LocalStack — `99 passed, 1 skipped`; targeted policy upload/search/retrieval/analysis tests — `17 passed`; isolated chunking/retrieval tests — `5 passed`; Ruff check and format, mypy (`53` source files), Terraform format check for `.tf` files, deployment script syntax, `docker compose config --quiet`, `docker compose build api`, `docker compose build worker`, and `git diff --check` — passed. Recursive Terraform formatting still reports the pre-existing `infra/terraform/demo.auto.tfvars` formatting; Terraform configuration validation was not run. Temporary test services were used; no live AWS, OCR, or LLM calls were made.
 
 **Next action:** Stop after reporting completion; wait for approval before starting another milestone or task.
+
+### Simple responsive workspace UI follow-up — `codex/google-simple-ui`
+
+**Status:** Implemented and checked; no database migration required.
+
+- Added route-backed Dashboard, Cases, Reviews, Admin, and Activity pages. Case and document IDs are carried in case/review URLs so users can refresh or share the current location. Admin navigation and management remain admin-only.
+- Simplified the dashboard and case pages, removed repeated case-creation controls and the redundant control-center panel, and kept all workflow actions.
+- Applied a Material-inspired blue/white/gray palette. Mobile navigation wraps, sign-out remains reachable, grids and line items collapse at narrow widths, and case tables scroll inside their panel.
+- Added an authenticated tenant audit feed that merges document and membership events, returns the latest 100, and does not change audit storage.
+
+**Checks:** Audit API tests — `4 passed`; Ruff check/format, mypy (`53` files), frontend lint/typecheck/production build, production web Docker image build, and `git diff --check` — passed. Browser viewport checks on Dashboard, Cases, Reviews, Admin, and Activity at widths 1440, 1024, 768, and 390 pixels showed no page-level horizontal overflow. Review screens with populated long document data were not available for browser verification; responsive line-item stacking is covered by CSS rules and the frontend build. No AWS changes or live deployment were made.
+
+**Next action:** Stop after reporting this UI follow-up; wait for explicit approval before starting further work.
+
+### Case and document workflow reliability follow-up — `codex/case-document-workflow`
+
+**Status:** Implemented; focused backend and frontend checks passed.
+
+- Added persisted PO/GRN verification time and actor, plus an authorized verification endpoint. Saving verified extraction now persists or reuses the matching PO/GRN, marks its document verified, and refreshes the displayed case status. A later extraction correction clears verification.
+- Made identical PO/GRN save retries idempotent, which lets users recover from an earlier UI response that said “saved” without refreshing the evidence list. Conflicting records still return 409.
+- The Cases page now displays the case count, lets users expand/collapse each case and open its documents, and provides role-gated delete controls. Case deletion removes private source objects and soft-deletes the case and its documents; document deletion uses the existing soft-delete behavior.
+- Added clear OCR.space failure messages and a retry action for transient provider failures, including timeout, network, rate limit, and quota errors.
+- Added migration `0016_document_verification`.
+
+**Checks:** Alembic upgrade from an empty temporary PostgreSQL database through `0016` passed; focused document, case, extraction, and reconciliation tests — `19 passed`; Ruff and mypy passed; frontend lint, typecheck, and production build passed; `git diff --check` passed. No live OCR.space or AWS test was run.
+
+**Limitations:** Case deletion removes uploaded files and hides the case/documents while retaining audit/database rows. Current PO/GRN evidence records are tenant-scoped and are not linked to cases, so deleting a case does not delete those PO/GRN records. AWS must run migration `0016` before the new verification endpoint/fields work.
+
+### Reconciliation matching and duplicate receipt safeguard
+
+- Description matching now treats the multiplication sign (`×`) as the equivalent ASCII `x`, preventing equivalent invoice/PO product descriptions from producing false `INVOICE_ITEM_NOT_IN_PO` findings.
+- The “Record full receipt” action now confirms that it adds the entire ordered quantity to every PO line and warns users to cancel when a GRN already exists. Reconciliation intentionally totals all GRNs, so recording both an uploaded GRN and a full receipt can double-count quantities.
+- The invalid GSTIN finding is still a deterministic structural check; it should be resolved by correcting the invoice/vendor GSTIN, and does not verify registration status.
+
+**Checks:** Reconciliation domain test, Ruff, frontend lint/typecheck/build, and `git diff --check` passed. Existing receipt records for the reported case were not available to inspect, so the exact source of the doubled quantities is unconfirmed.

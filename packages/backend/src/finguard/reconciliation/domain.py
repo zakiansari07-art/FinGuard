@@ -49,9 +49,11 @@ class Result:
 def _matches(invoice: Line, order: OrderLine) -> bool:
     if invoice.item_code and order.item_code:
         return invoice.item_code.strip().casefold() == order.item_code.strip().casefold()
-    return " ".join(invoice.description.casefold().split()) == " ".join(
-        order.description.casefold().split()
-    )
+
+    def normalize(value: str) -> str:
+        return " ".join(value.casefold().replace("×", "x").split())
+
+    return normalize(invoice.description) == normalize(order.description)
 
 
 def reconcile(
