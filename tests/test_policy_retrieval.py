@@ -215,3 +215,30 @@ def test_report_rejects_policy_evidence_from_another_finding(monkeypatch) -> Non
     )
 
     assert state["failure_code"] == "report_evidence_unverified"
+
+
+def test_report_summary_citations_are_derived_from_findings(monkeypatch) -> None:
+    monkeypatch.setattr("finguard.workflow.graph.retrieve_policy_evidence", lambda *_args: ([], {}))
+
+    class MissingSummaryCitations:
+        provider = "test"
+        model = "test-model"
+
+        def generate(self, _context):
+            return ReportDraft(
+                summary="Review the deterministic finding.",
+                summary_evidence_ids=[],
+                explanations=[
+                    FindingExplanation(finding_id="finding-a", explanation="Review this.")
+                ],
+            )
+
+    state = build_report_workflow(FakeSession([]), MissingSummaryCitations()).invoke(
+        {
+            "tenant_id": str(uuid4()),
+            "context": {"findings": [{"id": "finding-a", "code": "GSTIN_INVALID"}]},
+            "finding_ids": ["finding-a"],
+        }
+    )
+    assert state["status"] == "completed"
+    assert state["report"]["summary_evidence_ids"] == ["finding-a"]

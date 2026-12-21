@@ -71,15 +71,18 @@ def build_report_workflow(db: Session, generator: ReportGenerator) -> Any:
             return {"status": "failed", "failure_code": "report_findings_unverified"}
         if not set(report.summary_evidence_ids) <= allowed_summary_ids:
             return {"status": "failed", "failure_code": "report_evidence_unverified"}
-        if expected and not report.summary_evidence_ids:
-            return {"status": "failed", "failure_code": "report_evidence_unverified"}
+        if expected:
+            # The summary is grounded in the deterministic findings, not model-chosen IDs.
+            state_report = report.model_copy(update={"summary_evidence_ids": sorted(expected)})
+        else:
+            state_report = report
         evidence_by_finding = state.get("policy_evidence_by_finding", {})
         if any(
             not set(item.policy_evidence_ids) <= set(evidence_by_finding.get(item.finding_id, []))
             for item in report.explanations
         ):
             return {"status": "failed", "failure_code": "report_evidence_unverified"}
-        return {"status": "completed", "failure_code": None}
+        return {"report": state_report.model_dump(mode="json"), "status": "completed", "failure_code": None}
 
     builder = StateGraph(WorkflowState)
     builder.add_node("retrieve_approved_policies", retrieve_node)
