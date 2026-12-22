@@ -14,7 +14,7 @@ The design goal is traceability: a reviewer can see what the system extracted, w
 <!-- Optional: replace the image above with ![FinGuard invoice review](docs/assets/finguard-review.png) -->
 ## Review Workflow
 <!-- Replace the demo placeholder with a short recording made using synthetic data. -->
-![FinGuard workflow demo showing procurement documents moving through extraction review, deterministic checks, policy retrieval, an authorized human decision, and an audit trail in a clean desktop workspace](https://youtu.be/h8i2SZ0vabs)
+[FinGuard workflow demo showing procurement documents moving through extraction review, deterministic checks, policy retrieval, an authorized human decision, and an audit trail in a clean desktop workspace](https://youtu.be/h8i2SZ0vabs)
 
 ## What it does
 
