@@ -15,7 +15,7 @@ The design goal is traceability: a reviewer can see what the system extracted, w
 <!-- Optional: replace the image above with ![FinGuard invoice review](docs/assets/finguard-review.png) -->
 
 <!-- Replace the demo placeholder with a short recording made using synthetic data. -->
-![FinGuard workflow demo GIF placeholder](docs/assets/demo-vid-comp.mov)
+![FinGuard workflow demo GIF placeholder](docs/assets/demo-vid-comp.mp4)
 
 ## What it does
 
