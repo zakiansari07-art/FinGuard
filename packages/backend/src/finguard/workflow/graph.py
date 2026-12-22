@@ -83,7 +83,8 @@ def build_report_workflow(db: Session, generator: ReportGenerator) -> Any:
         ):
             return {"status": "failed", "failure_code": "report_evidence_unverified"}
         return {"report": state_report.model_dump(mode="json"), 
-                "status": "completed", "failure_code": None}
+                "status": "completed", 
+                "failure_code": None}
 
     builder = StateGraph(WorkflowState)
     builder.add_node("retrieve_approved_policies", retrieve_node)
