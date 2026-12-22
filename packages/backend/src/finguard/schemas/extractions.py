@@ -14,7 +14,16 @@ ExtractionField = Literal[
     "currency",
     "subtotal",
     "tax_amount",
+    "cgst_amount",
+    "sgst_amount",
+    "igst_amount",
+    "cess_amount",
     "total_amount",
+    "line_description",
+    "quantity",
+    "unit_price",
+    "received_quantity",
+    "line_items",
 ]
 
 

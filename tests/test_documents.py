@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from finguard import queue, storage
-from finguard.models import Document, InvoiceCase, Membership, Tenant, User
+from finguard.models import Document, ExtractionRun, InvoiceCase, Membership, Tenant, User
 from pytest import MonkeyPatch
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -35,6 +35,34 @@ def test_document_upload_validation_rejects_unsafe_inputs(
     assert db_session.scalars(select(Document)).all() == []
 
 
+def test_document_upload_stores_procurement_document_type(
+    client: TestClient,
+    db_session: Session,
+    tenant: Tenant,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    case = InvoiceCase(tenant_id=tenant.id)
+    db_session.add(case)
+    db_session.flush()
+    monkeypatch.setattr(storage, "create_upload_url", lambda *_: "http://storage/upload")
+    response = client.post(
+        f"/api/v1/tenants/{tenant.id}/cases/{case.id}/documents",
+        json={
+            "filename": "purchase-order.pdf",
+            "media_type": "application/pdf",
+            "byte_size": 12,
+            "document_type": "purchase_order",
+        },
+    )
+
+    assert response.status_code == 201
+    document = db_session.scalar(
+        select(Document).where(Document.id == response.json()["document_id"])
+    )
+    assert document is not None
+    assert document.document_type == "purchase_order"
+
+
 def test_upload_completion_retrieval_and_deletion(
     client: TestClient,
     db_session: Session,
@@ -48,6 +76,7 @@ def test_upload_completion_retrieval_and_deletion(
     monkeypatch.setattr(
         storage, "head_document", lambda *_: {"ContentLength": 12, "ContentType": "application/pdf"}
     )
+    monkeypatch.setattr(storage, "delete_document", lambda *_: None)
     monkeypatch.setattr(storage, "read_signature", lambda *_: b"%PDF-1.7")
     queued: list[tuple[str, str, str]] = []
     monkeypatch.setattr(queue, "enqueue_document", lambda *args: queued.append(args))
@@ -83,6 +112,50 @@ def test_upload_completion_retrieval_and_deletion(
         db_session.scalar(select(Document).where(Document.id == target["document_id"])).status
         == "deleted"
     )
+
+
+def test_procurement_document_verification_is_persisted_and_idempotent(
+    client: TestClient,
+    db_session: Session,
+    tenant: Tenant,
+    user: User,
+) -> None:
+    case = InvoiceCase(tenant_id=tenant.id)
+    db_session.add(case)
+    db_session.flush()
+    document = Document(
+        tenant_id=tenant.id,
+        case_id=case.id,
+        filename="po.pdf",
+        document_type="purchase_order",
+        media_type="application/pdf",
+        byte_size=12,
+        object_key=f"tenants/{tenant.id}/{uuid4()}",
+        status="stored",
+    )
+    db_session.add(document)
+    db_session.flush()
+    db_session.add(
+        ExtractionRun(
+            tenant_id=tenant.id,
+            document_id=document.id,
+            run_number=1,
+            provider="mock_textract",
+            status="succeeded",
+            normalized_data={"document_number": "PO-1"},
+        )
+    )
+    db_session.flush()
+
+    endpoint = f"/api/v1/tenants/{tenant.id}/documents/{document.id}/verify"
+    response = client.post(endpoint)
+    assert response.status_code == 200
+    assert response.json()["verified_at"] is not None
+    verified_document = db_session.get(Document, document.id)
+    assert verified_document is not None and verified_document.verified_by_id == user.id
+    verified_at = verified_document.verified_at
+    assert client.post(endpoint).json()["verified_at"] == response.json()["verified_at"]
+    assert verified_document.verified_at == verified_at
 
 
 def test_document_upload_rejects_signature_mismatch(

@@ -7,9 +7,11 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from finguard import storage
 from finguard.auth import require_tenant_roles
 from finguard.database import get_session
-from finguard.models import InvoiceCase, Vendor
+from finguard.models import Document, InvoiceCase, Vendor
+from finguard.models.identity import Membership
 from finguard.schemas.case_management import CaseCreate, CaseRead, VendorCreate, VendorRead
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}", tags=["case-management"])
@@ -91,7 +93,7 @@ def list_cases(
 ) -> Sequence[InvoiceCase]:
     return db.scalars(
         select(InvoiceCase)
-        .where(InvoiceCase.tenant_id == tenant_id)
+        .where(InvoiceCase.tenant_id == tenant_id, InvoiceCase.status != "deleted")
         .order_by(InvoiceCase.created_at.desc())
         .limit(limit)
     ).all()
@@ -107,8 +109,41 @@ def get_case(
         select(InvoiceCase).where(
             InvoiceCase.id == case_id,
             InvoiceCase.tenant_id == tenant_id,
+            InvoiceCase.status != "deleted",
         )
     )
     if case is None:
         raise HTTPException(status_code=404, detail="Case not found")
     return case
+
+
+@router.delete("/cases/{case_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_case(
+    tenant_id: UUID,
+    case_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    _: Annotated[Membership, Depends(write_tenant)],
+) -> None:
+    case = db.scalar(
+        select(InvoiceCase).where(
+            InvoiceCase.id == case_id,
+            InvoiceCase.tenant_id == tenant_id,
+            InvoiceCase.status != "deleted",
+        )
+    )
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    documents = db.scalars(
+        select(Document).where(Document.tenant_id == tenant_id, Document.case_id == case_id)
+    ).all()
+    try:
+        for document in documents:
+            if document.object_key and document.status != "deleted":
+                storage.delete_document(document.object_key)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Case files could not be deleted") from exc
+    for document in documents:
+        document.status = "deleted"
+        document.failure_code = None
+    case.status = "deleted"
+    db.commit()

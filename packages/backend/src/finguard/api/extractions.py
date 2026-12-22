@@ -10,7 +10,7 @@ from finguard import queue
 from finguard.auth import require_tenant_roles
 from finguard.config import get_settings
 from finguard.database import get_session
-from finguard.models import Document, ExtractionCorrection, ExtractionRun
+from finguard.models import AuditEvent, Document, ExtractionCorrection, ExtractionRun
 from finguard.models.identity import Membership
 from finguard.schemas.extractions import (
     ExtractionCorrectionCreate,
@@ -125,7 +125,11 @@ def retry_extraction(
         tenant_id=tenant_id,
         document_id=document_id,
         run_number=latest.run_number + 1,
-        provider="textract" if get_settings().ocr_provider == "textract" else "mock_textract",
+        provider=(
+            "mock_textract"
+            if get_settings().ocr_provider == "mock"
+            else get_settings().ocr_provider
+        ),
         status="queued",
     )
     db.add(run)
@@ -160,7 +164,7 @@ def correct_extracted_field(
     db: Annotated[Session, Depends(get_session)],
     membership: Annotated[Membership, Depends(write_tenant)],
 ) -> ExtractionCorrection:
-    _document(db, tenant_id, document_id)
+    document = _document(db, tenant_id, document_id)
     run = db.scalar(
         select(ExtractionRun).where(
             ExtractionRun.id == run_id,
@@ -178,7 +182,25 @@ def correct_extracted_field(
         corrected_value=payload.value,
         created_by_id=membership.user_id,
     )
+    document.verified_at = None
+    document.verified_by_id = None
     db.add(correction)
+    db.flush()
+    db.add(
+        AuditEvent(
+            tenant_id=tenant_id,
+            document_id=document_id,
+            analysis_run_id=None,
+            actor_id=membership.user_id,
+            event_type="extraction_corrected",
+            details={
+                "correction_id": str(correction.id),
+                "extraction_run_id": str(run_id),
+                "field_name": field_name,
+                "correction_order": correction.correction_order,
+            },
+        )
+    )
     db.commit()
     db.refresh(correction)
     return correction

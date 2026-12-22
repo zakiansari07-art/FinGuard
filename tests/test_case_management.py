@@ -1,7 +1,10 @@
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from finguard import storage
 from finguard.models import Document, InvoiceCase, Membership, Tenant, User
+from pytest import MonkeyPatch
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -88,3 +91,35 @@ def test_database_rejects_document_link_to_another_tenant_case(
         raise AssertionError(
             "cross-tenant document relationship should violate a database constraint"
         )
+
+
+def test_case_delete_removes_private_documents_and_hides_case(
+    client: TestClient,
+    db_session: Session,
+    tenant: Tenant,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    case = InvoiceCase(tenant_id=tenant.id)
+    db_session.add(case)
+    db_session.flush()
+    document = Document(
+        tenant_id=tenant.id,
+        case_id=case.id,
+        filename="po.pdf",
+        byte_size=10,
+        object_key=f"tenants/{tenant.id}/{uuid4()}",
+        status="stored",
+    )
+    db_session.add(document)
+    db_session.flush()
+    deleted_keys: list[str] = []
+    monkeypatch.setattr(storage, "delete_document", lambda key: deleted_keys.append(key))
+
+    response = client.delete(f"/api/v1/tenants/{tenant.id}/cases/{case.id}")
+
+    assert response.status_code == 204
+    assert deleted_keys == [document.object_key]
+    assert client.get(f"/api/v1/tenants/{tenant.id}/cases").json() == []
+    assert client.get(f"/api/v1/tenants/{tenant.id}/cases/{case.id}").status_code == 404
+    assert client.get(f"/api/v1/tenants/{tenant.id}/documents/{document.id}").status_code == 404
+    assert db_session.scalar(select(Document).where(Document.id == document.id)).status == "deleted"

@@ -1,7 +1,8 @@
+import json
 from uuid import uuid4
 
 import pytest
-from finguard.models import Document, ExtractionRun, InvoiceCase, Tenant
+from finguard.models import AnonymizedDocumentContent, Document, ExtractionRun, InvoiceCase, Tenant
 from finguard.ocr.provider import MockTextractAdapter, OCRProviderError
 from finguard.worker import main as worker
 from finguard.worker.main import DocumentJob, process_job
@@ -40,8 +41,46 @@ def test_worker_processes_queued_document_once(
     assert run.normalized_data is not None
     assert run.normalized_data["document_number"] == "INV-2026-1042"
     assert run.raw_ocr is not None
+    anonymized = db_session.scalar(
+        select(AnonymizedDocumentContent).where(
+            AnonymizedDocumentContent.extraction_run_id == run.id
+        )
+    )
+    assert anonymized is not None
+    assert "27ABCDE1234F1Z5" in anonymized.anonymized_text
+    assert anonymized.entity_types == []
     assert process_job(db_session, job) is False
     assert document.status == "stored"
+
+
+def test_worker_uses_table_ocr_for_procurement_documents(
+    db_session: Session, tenant: Tenant, monkeypatch: MonkeyPatch
+) -> None:
+    from finguard import storage
+
+    case = InvoiceCase(tenant_id=tenant.id)
+    db_session.add(case)
+    db_session.flush()
+    document = Document(
+        tenant_id=tenant.id,
+        case_id=case.id,
+        filename="purchase-order.pdf",
+        document_type="purchase_order",
+        media_type="application/pdf",
+        byte_size=10,
+        object_key=f"tenants/{tenant.id}/{uuid4()}",
+        status="queued",
+    )
+    db_session.add(document)
+    db_session.flush()
+    monkeypatch.setattr(storage, "head_document", lambda *_: {"ContentLength": 10})
+    monkeypatch.setattr(worker, "get_ocr_provider", lambda: MockTextractAdapter("invoice"))
+    job = DocumentJob(tenant_id=tenant.id, document_id=document.id, object_key=document.object_key)
+
+    assert process_job(db_session, job) is True
+    run = db_session.scalar(select(ExtractionRun).where(ExtractionRun.document_id == document.id))
+    assert run is not None and run.normalized_data is not None
+    assert len(json.loads(run.normalized_data["line_items"] or "[]")) == 2
 
 
 def test_worker_persists_failure_and_recovers_in_a_new_run(

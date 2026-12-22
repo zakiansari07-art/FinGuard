@@ -56,6 +56,23 @@ def decode_cognito_subject(token: str, settings: Settings) -> str:
     return subject
 
 
+def cognito_user_profile(access_token: str) -> tuple[str, str, str | None]:
+    """Resolve the verified Cognito principal profile from its access token."""
+    import boto3  # type: ignore[import-untyped]
+
+    try:
+        response = boto3.client("cognito-idp").get_user(AccessToken=access_token)
+    except Exception as exc:
+        raise unauthorized() from exc
+    attributes = {item["Name"]: item["Value"] for item in response.get("UserAttributes", [])}
+    subject = attributes.get("sub")
+    email = attributes.get("email")
+    username = response.get("Username")
+    if not subject or not email or not username:
+        raise unauthorized()
+    return subject, email, attributes.get("name")
+
+
 def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     db: Annotated[Session, Depends(get_session)],
@@ -76,6 +93,15 @@ def get_current_user(
     else:
         subject = decode_cognito_subject(token, settings)
         user = db.scalar(select(User).where(User.identity_subject == subject))
+        if user is None:
+            _, email, display_name = cognito_user_profile(token)
+            user = User(identity_subject=subject, email=email, display_name=display_name)
+            db.add(user)
+            try:
+                db.commit()
+            except Exception:
+                db.rollback()
+                user = db.scalar(select(User).where(User.identity_subject == subject))
 
     if user is None:
         raise unauthorized()

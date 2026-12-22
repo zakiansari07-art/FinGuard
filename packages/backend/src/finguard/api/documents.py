@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -10,7 +11,7 @@ from finguard import queue, storage
 from finguard.auth import require_tenant_roles
 from finguard.config import get_settings
 from finguard.database import get_session
-from finguard.models import Document, InvoiceCase
+from finguard.models import Document, ExtractionRun, InvoiceCase, Membership
 from finguard.schemas.documents import (
     DocumentLocation,
     DocumentRead,
@@ -56,7 +57,11 @@ def create_document_upload(
     db: Annotated[Session, Depends(get_session)],
 ) -> UploadTarget:
     case = db.scalar(
-        select(InvoiceCase.id).where(InvoiceCase.id == case_id, InvoiceCase.tenant_id == tenant_id)
+        select(InvoiceCase.id).where(
+            InvoiceCase.id == case_id,
+            InvoiceCase.tenant_id == tenant_id,
+            InvoiceCase.status != "deleted",
+        )
     )
     if case is None:
         raise HTTPException(status_code=404, detail="Case not found")
@@ -78,6 +83,7 @@ def create_document_upload(
         tenant_id=tenant_id,
         case_id=case_id,
         filename=filename,
+        document_type=payload.document_type,
         media_type=media_type,
         byte_size=payload.byte_size,
         object_key=object_key,
@@ -185,6 +191,40 @@ def get_document(
             "download_url": storage.create_download_url(document.object_key),
         }
     )
+
+
+@router.post(
+    "/documents/{document_id}/verify",
+    response_model=DocumentRead,
+    dependencies=[Depends(write_tenant)],
+)
+def verify_document(
+    tenant_id: UUID,
+    document_id: UUID,
+    db: Annotated[Session, Depends(get_session)],
+    membership: Annotated[Membership, Depends(write_tenant)],
+) -> Document:
+    document = _get_document(db, tenant_id, document_id)
+    if document.document_type == "invoice":
+        raise HTTPException(status_code=422, detail="Procurement verification is for POs and GRNs")
+    if document.verified_at is not None:
+        return document
+    latest_extraction = db.scalar(
+        select(ExtractionRun.status)
+        .where(
+            ExtractionRun.tenant_id == tenant_id,
+            ExtractionRun.document_id == document_id,
+        )
+        .order_by(ExtractionRun.run_number.desc())
+        .limit(1)
+    )
+    if document.status != "stored" or latest_extraction != "succeeded":
+        raise HTTPException(status_code=409, detail="Complete OCR extraction before verification")
+    document.verified_at = datetime.now(UTC)
+    document.verified_by_id = membership.user_id
+    db.commit()
+    db.refresh(document)
+    return document
 
 
 @router.delete(

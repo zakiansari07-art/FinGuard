@@ -107,10 +107,11 @@ not cause duplicate processing. - Invalid files are rejected safely.
 **Goal:** Extract structured information from invoice, PO and GRN
 documents.
 
-Deliverables: - OCR provider interface. - Mock Textract adapter with
-realistic fixtures. - Amazon Textract adapter for optional AWS use. -
-Normalised extraction schemas. - Extraction run records and confidence
-values. - Analyst correction support, preserving original OCR output.
+Deliverables: - OCR provider interface. - Mock OCR adapter with
+realistic fixtures. - OCR.space adapter for the AWS showcase and an
+optional Amazon Textract adapter. - Normalised extraction schemas. -
+Extraction run records and confidence values. - Analyst correction
+support, preserving original OCR output.
 
 Acceptance criteria: - Sample documents produce structured extraction
 results. - Missing or uncertain fields are clearly represented. - OCR
@@ -258,7 +259,8 @@ recorded honestly.
 **Goal:** Make the project easy for recruiters and engineers to
 understand and evaluate.
 
-Deliverables: - Clear GitHub README. - Architecture and workflow
+Deliverables: - Improve UI readability and space usage using the provided
+screenshots as visual guidance. - Clear GitHub README. - Architecture and workflow
 diagrams. - Database and API documentation. - Security and PII-handling
 documentation. - Local setup and testing instructions. - AWS
 architecture and optional deployment guide. - Synthetic sample documents
