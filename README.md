@@ -24,6 +24,22 @@ The design goal is traceability: a reviewer can see what the system extracted, w
 - **Keep humans in control:** Authorized approvers record a reasoned decision. FinGuard does not automatically approve invoices or execute payments.
 - **Preserve an audit trail:** Keep extraction corrections, validation and reconciliation snapshots, analysis runs, membership changes, and human decisions traceable.
 
+## Technology stack
+
+| Area | Technologies |
+| --- | --- |
+| Web application | Next.js 16, React 19, TypeScript, Tailwind CSS |
+| API | Python 3.12+, FastAPI, Pydantic, SQLAlchemy 2, Alembic |
+| Database and vector search | PostgreSQL, pgvector |
+| Background processing | Python worker, Amazon SQS (LocalStack locally) |
+| OCR and document parsing | OCR.space Engine 3 or optional Amazon Textract; `python-docx` and `pypdf` for policy text |
+| AI workflow and retrieval | LangGraph, LangChain text splitters, configurable OpenAI or mock embeddings/LLM |
+| Privacy | Microsoft Presidio Analyzer and Anonymizer |
+| Authentication and authorization | Amazon Cognito in AWS, JWT verification, tenant-scoped API roles |
+| File storage | Private Amazon S3 (LocalStack locally), short-lived presigned URLs |
+| AWS infrastructure | Terraform, ECS Fargate, ECR, ALB, RDS, S3, SQS, KMS, Secrets Manager, CloudWatch |
+| Local development and checks | Docker Compose, LocalStack, pytest, Ruff, mypy, ESLint, TypeScript |
+
 ## Workflow
 
 ```mermaid
