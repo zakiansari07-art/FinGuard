@@ -242,22 +242,51 @@ External OCR, LLM and AWS calls are mocked in automated tests.
 
 ## AWS Deployment
 
-Weesil includes an optional Terraform-based AWS deployment covering:
+Weesil includes an optional Terraform setup for AWS: VPC, ECS Fargate, ECR, ALB, RDS PostgreSQL, S3, SQS, Cognito, KMS, Secrets Manager and CloudWatch.
 
-- ECS Fargate and ECR.
-- Application Load Balancer.
-- RDS PostgreSQL.
-- Private S3 storage.
-- SQS background processing.
-- Cognito authentication.
-- KMS and Secrets Manager.
-- CloudWatch monitoring.
+### Prerequisites
 
-Deployment scripts are available in `scripts/aws-demo.sh`.
+- Terraform 1.9+
+- AWS CLI configured with a profile for a disposable development account
+- Docker, `jq` and Python 3
+- An issued ACM certificate and the HTTPS origin for the web app
 
-Refer to the [AWS deployment guide](infra/terraform/README.md) for infrastructure setup, credentials, deployment and cleanup.
+### Configure and validate
 
-> AWS deployment can create billable resources. Review Terraform plans before applying and destroy demonstration infrastructure when it is no longer needed.
+```bash
+cd infra/terraform
+cp demo.tfvars.example demo.auto.tfvars
+# Edit non-secret settings in demo.auto.tfvars
+terraform init
+terraform fmt -check -recursive
+terraform validate
+```
+
+Do not commit Terraform state, `*.tfvars`, credentials or API keys. Configure AWS credentials through your local AWS CLI profile. Use a remote, encrypted state backend before team or production use.
+
+### Deploy
+
+From the repository root:
+
+```bash
+./scripts/aws-demo.sh deploy
+```
+
+The script checks the AWS account and region, displays Terraform plans and requires confirmation before provisioning. It builds and pushes the application images, configures provider secrets in AWS Secrets Manager when needed, enables the services and runs database migrations.
+
+Review each plan and expected AWS costs before confirming. The default OCR.space provider is intended for synthetic demo documents; AWS Textract can be selected in the Terraform configuration.
+
+### Destroy the demo environment
+
+```bash
+./scripts/aws-demo.sh destroy
+```
+
+The script requires you to type the exact deletion confirmation. Teardown permanently deletes uploaded S3 document versions; the demo RDS configuration skips a final snapshot by default. Export anything you need first, then verify that no billable resources or retained snapshots remain in AWS.
+
+**Cost warning:** AWS resources created by this setup are billable. The deployment is intended for evaluation, not production capacity. Never put secret values in Terraform variables, `.tfvars` files or command-line arguments.
+
+See the [Terraform AWS deployment guide](infra/terraform/README.md) for configuration details, provider options, outputs, IAM requirements and manual teardown instructions.
 
 ---
 
@@ -273,18 +302,8 @@ ERP integrations and automated payment execution are outside the current scope.
 
 ---
 
-## Documentation
-
-- [Architecture and API Boundaries](docs/ARCHITECTURE.md)
-- [Implementation Status](docs/PROJECT_STATUS.md)
-- [Evaluation and PII Testing](docs/EVALUATION.md)
-- [AWS Deployment Guide](infra/terraform/README.md)
-
----
-
 ## Author
 
 **Zaki Ansari**
 
 - [GitHub](https://github.com/zakiansari07-art)
-- [LinkedIn](https://linkedin.com/in/zaki-ansari-b54a53194)
