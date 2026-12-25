@@ -1,26 +1,24 @@
-# FinGuard
+# Weesil
 
 ### Evidence-Linked Accounts Payable Controls for Indian Businesses
 
-FinGuard is an AI-powered accounts payable platform designed to streamline invoice reconciliation and financial verification.
+Weesil is an AI-powered accounts payable platform designed to streamline invoice reconciliation and financial verification.
 
 It brings invoices, purchase orders and goods-receipt notes into a unified review workflow, combining deterministic financial controls, document intelligence, policy-aware RAG and LLM-powered explanations.
 
 The platform helps finance teams identify discrepancies, understand supporting evidence and make informed approval decisions while keeping financial authority with authorized humans.
 
-> FinGuard supports financial verification and review. It does not automatically approve invoices or execute payments.
-
-<p align="center">
-  <a href="https://youtu.be/h8i2SZ0vabs"><strong>Watch Product Demo</strong></a>
-</p>
-
 ---
 
 ## Product Overview
 
+### Weesil Dashboard
+
+![Weesil Dashboard](docs/assets/dashboard.png)
+
 ### Invoice Review Workspace
 
-![FinGuard Dashboard](docs/assets/dashboard.png)
+![Weesil Workflow](docs/assets/workflow.png)
 
 ## Core Capabilities
 
@@ -78,7 +76,7 @@ Financial validation and reconciliation remain deterministic. The LLM does not i
 
 ## System Architecture
 
-FinGuard follows a modular monolith architecture with a separate background document-processing worker.
+Weesil follows a modular monolith architecture with a separate background document-processing worker.
 
 ```mermaid
 flowchart TB
@@ -168,7 +166,7 @@ API-level authentication and role-based authorization protect tenant-specific do
 
 ```bash
 git clone <repository-url>
-cd FinGuard
+cd Weesil
 ```
 
 ### 2. Configure environment variables
@@ -244,7 +242,7 @@ External OCR, LLM and AWS calls are mocked in automated tests.
 
 ## AWS Deployment
 
-FinGuard includes an optional Terraform-based AWS deployment covering:
+Weesil includes an optional Terraform-based AWS deployment covering:
 
 - ECS Fargate and ECR.
 - Application Load Balancer.
@@ -286,5 +284,7 @@ ERP integrations and automated payment execution are outside the current scope.
 
 ## Author
 
-- [GitHub](https://github.com/zakiansari07-art)
+**Zaki Ansari**
 
+- [GitHub](https://github.com/zakiansari07-art)
+- [LinkedIn](https://linkedin.com/in/zaki-ansari-b54a53194)
