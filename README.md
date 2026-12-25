@@ -80,29 +80,122 @@ Weesil follows a modular monolith architecture with a separate background docume
 
 ```mermaid
 flowchart TB
-    UI[Next.js Frontend] --> API[FastAPI Backend]
+    USER[Finance User / Approver]
+    DNS[DNS and HTTPS Domain]
 
-    API --> AUTH[JWT Authentication and RBAC]
-    API --> DB[(PostgreSQL + pgvector)]
-    API --> S3[Private Object Storage]
-    API --> QUEUE[Background Job Queue]
+    subgraph AWS["AWS Cloud"]
+        subgraph VPC["Amazon VPC"]
+            subgraph PUBLIC["Public Subnets"]
+                ALB["Application Load Balancer<br/>HTTPS Listener"]
+                ACM["AWS Certificate Manager<br/>TLS Certificate"]
+                NAT["NAT Gateway"]
+            end
 
-    QUEUE --> WORKER[Python Worker]
-    WORKER --> OCR[OCR Processing]
-    WORKER --> DB
+            subgraph PRIVATE["Private ECS Subnets"]
+                subgraph ECS["Amazon ECS - Fargate"]
+                    WEB["Web Service<br/>Next.js Frontend"]
+                    API["API Service<br/>FastAPI Backend"]
+                    WORKER["Background Worker<br/>Python"]
+                end
 
-    API --> VALIDATION[Deterministic Validation]
-    API --> RECON[Three-Way Reconciliation]
+                QUEUE["Amazon SQS<br/>Document Processing Queue"]
+                MAP["AWS Cloud Map<br/>Internal Service Discovery"]
+            end
 
-    VALIDATION --> ANALYSIS[Structured Findings]
-    RECON --> ANALYSIS
+            subgraph DATABASE["Isolated Database Subnets"]
+                RDS[("Amazon RDS<br/>PostgreSQL + pgvector")]
+            end
+        end
 
-    ANALYSIS --> PII[Presidio Redaction]
-    PII --> RAG[Policy Retrieval]
-    RAG --> LLM[LLM Explanation]
+        S3[("Amazon S3<br/>Private Document Storage")]
+        COGNITO["Amazon Cognito<br/>User Authentication"]
+        ECR["Amazon ECR<br/>Container Images"]
+        SECRETS["AWS Secrets Manager<br/>API Keys and DB Credentials"]
+        KMS["AWS KMS<br/>Encryption Keys"]
+        IAM["AWS IAM<br/>Task and Execution Roles"]
+        SG["Security Groups<br/>Network Access Control"]
+        CW["Amazon CloudWatch<br/>Logs, Metrics and Alarms"]
+    end
 
-    LLM --> REVIEW[Human Approval]
-    REVIEW --> AUDIT[Audit Records]
+    subgraph APPLICATION["Weesil Application Workflow"]
+        OCR["Document Extraction<br/>OCR Processing"]
+        VALIDATE["Deterministic Financial Validation"]
+        MATCH["Three-Way Matching<br/>Invoice + PO + GRN"]
+        FINDINGS["Structured Financial Findings"]
+        PII["Microsoft Presidio<br/>PII Detection and Redaction"]
+        RAG["Policy-Aware RAG<br/>Tenant-Scoped Retrieval"]
+        LLM["LLM Explanation<br/>LangChain"]
+        GRAPH["LangGraph<br/>Workflow Orchestration"]
+        REVIEW["Human Approval Workflow"]
+        AUDIT["Audit Records"]
+    end
+
+    subgraph EXTERNAL["External AI and OCR Providers"]
+        OCRSPACE["OCR.space / Amazon Textract"]
+        OPENAI["OpenAI API<br/>LLM and Embeddings"]
+    end
+
+    USER --> DNS
+    DNS --> ALB
+    ACM --> ALB
+
+    ALB --> WEB
+    ALB --> API
+
+    WEB --> API
+    WEB --> COGNITO
+    API --> COGNITO
+
+    API --> S3
+    API --> QUEUE
+    QUEUE --> WORKER
+
+    WORKER --> OCR
+    OCR --> OCRSPACE
+    OCRSPACE --> OCR
+
+    OCR --> RDS
+    API --> RDS
+    WORKER --> RDS
+
+    API --> VALIDATE
+    VALIDATE --> MATCH
+    MATCH --> FINDINGS
+
+    FINDINGS --> GRAPH
+    GRAPH --> PII
+    PII --> RAG
+    RAG --> RDS
+    RAG --> LLM
+    LLM --> OPENAI
+    OPENAI --> LLM
+    LLM --> REVIEW
+
+    REVIEW --> API
+    REVIEW --> AUDIT
+    AUDIT --> RDS
+
+    ECR -.-> WEB
+    ECR -.-> API
+    ECR -.-> WORKER
+
+    MAP -.-> API
+    API -.-> MAP
+
+    SECRETS -.-> API
+    SECRETS -.-> WORKER
+    IAM -.-> ECS
+    SG -.-> VPC
+    KMS -.-> S3
+    KMS -.-> RDS
+    KMS -.-> SECRETS
+
+    NAT -.-> EXTERNAL
+
+    API -.-> CW
+    WEB -.-> CW
+    WORKER -.-> CW
+    ALB -.-> CW
 ```
 
 ### Technology Stack
