@@ -34,6 +34,7 @@ The platform helps finance teams identify discrepancies, understand supporting e
 Reconcile invoices against purchase orders and goods-receipt notes using deterministic business rules.
 
 Validation includes:
+
 - GSTIN structure validation.
 - Invoice arithmetic and tax calculations.
 - Duplicate invoice detection.
@@ -79,7 +80,6 @@ Financial validation and reconciliation remain deterministic. The LLM does not i
 Weesil follows a modular monolith architecture with a separate background document-processing worker.
 
 ![Weesil Architecture](docs/assets/architecture.png)
-
 
 ### Technology Stack
 
